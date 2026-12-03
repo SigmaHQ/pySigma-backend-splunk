@@ -17,7 +17,7 @@ from sigma.conditions import (
     ConditionNOT,
     ConditionItem,
 )
-from sigma.types import SigmaCompareExpression, SigmaString
+from sigma.types import SigmaCIDRExpression, SigmaCompareExpression, SigmaString
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaError
 from sigma.pipelines.splunk.splunk import (
     splunk_sysmon_process_creation_cim_mapping,
@@ -75,6 +75,29 @@ def check_deferred_field(name: Optional[str], source: Any = None) -> Optional[st
             source=source,
         )
     return name
+
+
+def convert_cidr(
+    backend: TextQueryBackend, cond: ConditionFieldEqualsValueExpression
+) -> str:
+    """
+    Fill the backend's CIDR template with an escaped and quoted field name.
+
+    pySigma's TextQueryBackend.convert_condition_field_eq_val_cidr inserts the field name as it
+    is, so it would bypass the check in escape_and_quote_field.
+    """
+    cidr = cond.value
+    if not isinstance(cidr, SigmaCIDRExpression):
+        raise TypeError(
+            f"Expected SigmaCIDRExpression for cond.value, got {type(cidr)}"
+        )
+    return backend.cidr_expression.format(
+        field=backend.escape_and_quote_field(cond.field),
+        value=str(cidr.network),
+        network=cidr.network.network_address,
+        prefixlen=cidr.network.prefixlen,
+        netmask=cidr.network.netmask,
+    )
 
 
 def table_fields(fields: List[str], quote: str, source: Any = None) -> List[str]:
@@ -398,6 +421,13 @@ class SplunkBackend(TextQueryBackend):
         """Field names are quoted but not escaped: reject names that could break out of the quotes."""
         check_identifier(field_name)
         return super().escape_and_quote_field(field_name)
+
+    def convert_condition_field_eq_val_cidr(
+        self,
+        cond: ConditionFieldEqualsValueExpression,
+        state: "sigma.conversion.state.ConversionState",
+    ) -> str:
+        return convert_cidr(self, cond)
 
     def compare_precedence(self, outer, inner) -> bool:
         """
