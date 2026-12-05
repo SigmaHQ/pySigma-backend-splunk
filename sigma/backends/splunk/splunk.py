@@ -289,10 +289,12 @@ class SplunkBackend(TextQueryBackend):
     deferred_start: ClassVar[str] = "\n| "
     deferred_separator: ClassVar[str] = "\n| "
     deferred_only_query: ClassVar[str] = "*"
+    # Separates the rex/eval commands of deferred OR-ed regular expressions from the main search.
+    _search_marker: ClassVar[str] = "\n| search "
 
     # Pattern matching a leading field=value term in a query string.
     _field_eq_val_re: ClassVar[Pattern] = re.compile(
-        r'([\w.]+)(?:="[^"]*"|=[^\s")]+)\s*'
+        r'([\w.]+)(?:="(?:[^"\\]|\\.)*"|=[^\s")]+)\s*'
     )
 
     # Correlations
@@ -676,6 +678,8 @@ class SplunkBackend(TextQueryBackend):
         if isinstance(query, DeferredQueryExpression):
             query = self.deferred_only_query
 
+        main_query = query
+        or_prefix = ""
         if state.has_deferred():
             deferred_regex_or_expressions = []
             remaining_deferred = []
@@ -699,15 +703,38 @@ class SplunkBackend(TextQueryBackend):
                 state.deferred[:] = remaining_deferred
                 # The rex/eval commands need events from a preceding search expression:
                 # a query starting with a pipeline command doesn't match anything.
-                query = (
+                or_prefix = (
                     self.deferred_only_query
                     + self.deferred_start
                     + self.deferred_separator.join(deferred_regex_or_expressions)
-                    + "\n| search "
-                    + query
                 )
+                query = or_prefix + self._search_marker + query
 
-        return super().finish_query(rule, query, state)
+        result = super().finish_query(rule, query, state)
+        if isinstance(result, str) and result.startswith(query):
+            # Remember where the parts of the query are, so the output formats don't have to
+            # find them again in the text, which also contains values from the rule.
+            state.processing_state["splunk_query_parts"] = (
+                result,
+                or_prefix,
+                main_query,
+                result[len(query) :],
+            )
+        return result
+
+    @staticmethod
+    def _query_parts(
+        query: str, state: ConversionState
+    ) -> Optional[Tuple[str, str, str]]:
+        """
+        Return the parts of a query recorded by finish_query: the rex/eval commands of deferred
+        OR-ed regular expressions, the main search expression and the deferred commands
+        appended to it. None if the query isn't the one finish_query returned.
+        """
+        parts = state.processing_state.get("splunk_query_parts")
+        if parts is None or parts[0] != query:
+            return None
+        return parts[1], parts[2], parts[3]
 
     @staticmethod
     def _has_top_level_or(query: str) -> bool:
@@ -757,11 +784,9 @@ class SplunkBackend(TextQueryBackend):
         deferred_condition_fields = state.processing_state.get(
             "deferred_or_condition_fields"
         )
-        search_marker = "\n| search "
-        if deferred_condition_fields and search_marker in query:
-            marker_idx = query.index(search_marker)
-            deferred_part = query[:marker_idx]
-            search_query = query[marker_idx + len(search_marker) :]
+        parts = self._query_parts(query, state)
+        if deferred_condition_fields and parts is not None and parts[0]:
+            deferred_part, search_query, deferred_suffix = parts
 
             prefix_parts = []
             pos = 0
@@ -773,7 +798,7 @@ class SplunkBackend(TextQueryBackend):
                 else:
                     break
 
-            remaining_query = search_query[pos:]
+            remaining_query = search_query[pos:] + deferred_suffix
             # Hoisting a term in front of the pipeline makes it a conjunct of the
             # whole search. That is only equivalent if the search expression is a
             # top-level conjunction; if it contains an OR outside of parentheses,
@@ -783,7 +808,7 @@ class SplunkBackend(TextQueryBackend):
                 prefix = " ".join(prefix_parts)
                 # the hoisted terms replace the match-all search expression
                 deferred_part = deferred_part.removeprefix(self.deferred_only_query)
-                query = prefix + deferred_part + search_marker + remaining_query
+                query = prefix + deferred_part + self._search_marker + remaining_query
 
         if isinstance(rule, SigmaRule) and rule.fields:
             return (
@@ -971,31 +996,21 @@ class SplunkBackend(TextQueryBackend):
             )
 
         # Separate deferred expressions (regex/rex/eval/where) from the WHERE clause.
-        # Deferred expressions cannot be placed inside a tstats WHERE clause.
-        deferred_part = ""
-        where_query = query
-
-        # Handle OR regex deferred expressions prepended by finish_query.
-        # Format: *\n| rex ...\n| eval ...\n| search <query>
-        search_marker = "\n| search "
-        has_or_regex_deferred = search_marker in query
-        if has_or_regex_deferred:
-            marker_idx = query.index(search_marker)
-            # the events are provided by tstats instead of the match-all search expression
-            deferred_part = query[:marker_idx].removeprefix(self.deferred_only_query)
-            where_query = query[marker_idx + len(search_marker) :]
-
-        # Handle simple deferred expressions appended by the parent's finish_query.
-        # Format: <query>\n| regex/where ...
-        deferred_suffix_marker = "\n| "
-        if deferred_suffix_marker in where_query:
-            idx = where_query.index(deferred_suffix_marker)
-            deferred_part += where_query[idx:]
-            where_query = where_query[:idx]
-
-        # Re-add the search command after deferred expressions for OR regex filtering
-        if has_or_regex_deferred:
-            deferred_part += search_marker + where_query
+        # Deferred expressions cannot be placed inside a tstats WHERE clause. The parts are
+        # taken from finish_query: values from the rule can contain the same text.
+        parts = self._query_parts(query, state)
+        if parts is None:
+            raise SigmaFeatureNotSupportedByBackendError(
+                "Data model query can't be built from a query changed after conversion"
+            )
+        or_prefix, where_query, deferred_part = parts
+        if or_prefix:
+            # rex/eval commands of OR-ed regular expressions, then the main search again.
+            # The events are provided by tstats instead of the match-all search expression.
+            or_prefix = or_prefix.removeprefix(self.deferred_only_query)
+            deferred_part = (
+                or_prefix + deferred_part + self._search_marker + where_query
+            )
 
         summariesonly = self._data_model_summariesonly(state)
         aggregation = self._data_model_aggregation(state)

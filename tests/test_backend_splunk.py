@@ -1679,6 +1679,162 @@ def test_splunk_escaped_wildcard_negated_no_prefilter(splunk_backend: SplunkBack
     ]
 
 
+def test_splunk_or_regex_with_search_command_text_not_hoisted(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel1:
+                    CommandLine|re: "x\n| search a=1|stats count"
+                sel2:
+                    Image: foo
+                condition: sel1 or sel2
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        '*\n| rex field=CommandLine "(?<CommandLineMatch>x\n| search a=1|stats count)"'
+        '\n| eval CommandLineCondition=if(isnotnull(CommandLineMatch), "true", "false")'
+        '\n| search CommandLineCondition="true" OR Image="foo"'
+    ]
+
+
+def test_splunk_hoisting_ignores_search_command_text_in_regex(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: bar
+                filter:
+                    fieldA|re: "x\n| search a=1"
+                    fieldB|re: b
+                condition: sel and not filter
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        'fieldC="bar"'
+        '\n| rex field=fieldA "(?<fieldAMatch>x\n| search a=1)"'
+        '\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")'
+        '\n| rex field=fieldB "(?<fieldBMatch>b)"'
+        '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
+        '\n| search NOT (fieldACondition="true" fieldBCondition="true")'
+    ]
+
+
+def test_splunk_hoisting_value_with_escaped_quote(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: 'x"'
+                    fieldD: 'y\'
+                filter:
+                    fieldA|re: a
+                    fieldB|re: b
+                condition: sel and not filter
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        'fieldC="x\\"" fieldD="y\\\\"'
+        '\n| rex field=fieldA "(?<fieldAMatch>a)"'
+        '\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")'
+        '\n| rex field=fieldB "(?<fieldBMatch>b)"'
+        '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
+        '\n| search NOT (fieldACondition="true" fieldBCondition="true")'
+    ]
+
+
+DATA_MODEL_PREFIX = '| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where '
+DATA_MODEL_BY = " by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id Processes.process_guid Processes.process_id Processes.user"
+DATA_MODEL_SUFFIX = ' | `drop_dm_object_name(Processes)` | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime) | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime) '
+
+
+def data_model_rule(detection: str) -> SigmaCollection:
+    return SigmaCollection.from_yaml(
+        f"""
+title: Test
+status: test
+logsource:
+    category: process_creation
+    product: windows
+detection:
+{detection}
+"""
+    )
+
+
+def test_splunk_data_model_value_with_pipeline_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel:
+        CommandLine: "x\n| search a=1 | table b\n| "
+    condition: sel"""
+    )
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + 'Processes.process="x | search a=1 | table b | "'
+        + DATA_MODEL_BY
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_regex_with_search_command_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel:
+        ParentImage|endswith: explorer.exe
+        CommandLine|re: "x\n| search a=1"
+    condition: sel"""
+    )
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + 'Processes.parent_process_path="*explorer.exe"'
+        + DATA_MODEL_BY
+        + ' | regex Processes.process="x | search a=1"'
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_or_regex_with_search_command_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel_img:
+        ParentImage|endswith: explorer.exe
+    sel_cmd:
+        - CommandLine|contains: "y\n| search b=2\n| "
+        - CommandLine|re: "x\n| search a=1"
+    condition: all of sel_*"""
+    )
+    main = 'Processes.parent_process_path="*explorer.exe" (Processes.process="*y | search b=2 | *" OR processCondition="true")'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + main
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>x | search a=1)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
 def keyword_regex_rule(condition: str, regex: str = "foo.*bar") -> SigmaCollection:
     return SigmaCollection.from_yaml(
         f"""
