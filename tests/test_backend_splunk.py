@@ -271,7 +271,7 @@ def test_splunk_regex_query_implicit_or(splunk_backend: SplunkBackend):
             )
         )
         == [
-            '\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldA "(?<fieldAMatch2>boo.*foo)"\n| eval fieldACondition2=if(isnotnull(fieldAMatch2), "true", "false")\n| search (fieldACondition="true" OR fieldACondition2="true") fieldB="foo" fieldC="bar"'
+            '*\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldA "(?<fieldAMatch2>boo.*foo)"\n| eval fieldACondition2=if(isnotnull(fieldAMatch2), "true", "false")\n| search (fieldACondition="true" OR fieldACondition2="true") fieldB="foo" fieldC="bar"'
         ]
     )
 
@@ -297,7 +297,7 @@ def test_splunk_regex_query_explicit_or(splunk_backend: SplunkBackend):
             )
         )
         == [
-            '\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
+            '*\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
         ]
     )
 
@@ -335,7 +335,7 @@ def test_splunk_regex_query_explicit_or_with_nested_fields():
     )
 
     assert splunk_backend.convert(collection) == [
-        '\n| rex field=Event.EventData.fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=Event.EventData.fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
+        '*\n| rex field=Event.EventData.fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=Event.EventData.fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
     ]
 
 
@@ -436,7 +436,7 @@ def test_splunk_no_hoisting_out_of_disjunction(splunk_backend: SplunkBackend):
     """A term of one OR branch must not be moved in front of the rex/eval pipeline,
     where it would become a conjunct of the whole disjunction."""
     assert splunk_backend.convert(SigmaCollection.from_yaml(_AND_REGEX_OR_RULE)) == [
-        '\n| rex field=fieldB "(?<fieldBMatch>foo.*bar)"'
+        '*\n| rex field=fieldB "(?<fieldBMatch>foo.*bar)"'
         '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
         '\n| search (fieldA="valueA" fieldBCondition="true") OR fieldC="valueC"'
     ]
@@ -453,7 +453,7 @@ def test_splunk_no_hoisting_out_of_ungrouped_disjunction():
     query = UngroupedSplunkBackend().convert(
         SigmaCollection.from_yaml(_AND_REGEX_OR_RULE)
     )[0]
-    assert query.startswith("\n| rex field=fieldB ")
+    assert query.startswith("*\n| rex field=fieldB ")
     assert query.endswith(
         '\n| search fieldA="valueA" fieldBCondition="true" OR fieldC="valueC"'
     )

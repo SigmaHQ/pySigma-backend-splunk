@@ -530,8 +530,11 @@ class SplunkBackend(TextQueryBackend):
                 )
                 SplunkDeferredORRegularExpression.reset()
                 state.deferred[:] = remaining_deferred
+                # The rex/eval commands need events from a preceding search expression:
+                # a query starting with a pipeline command doesn't match anything.
                 query = (
-                    self.deferred_start
+                    self.deferred_only_query
+                    + self.deferred_start
                     + self.deferred_separator.join(deferred_regex_or_expressions)
                     + "\n| search "
                     + query
@@ -611,6 +614,8 @@ class SplunkBackend(TextQueryBackend):
             # expression stays intact in the trailing | search stage.
             if prefix_parts and not self._has_top_level_or(search_query):
                 prefix = " ".join(prefix_parts)
+                # the hoisted terms replace the match-all search expression
+                deferred_part = deferred_part.removeprefix(self.deferred_only_query)
                 query = prefix + deferred_part + search_marker + remaining_query
 
         if isinstance(rule, SigmaRule) and rule.fields:
@@ -800,12 +805,13 @@ class SplunkBackend(TextQueryBackend):
         where_query = query
 
         # Handle OR regex deferred expressions prepended by finish_query.
-        # Format: \n| rex ...\n| eval ...\n| search <query>
+        # Format: *\n| rex ...\n| eval ...\n| search <query>
         search_marker = "\n| search "
         has_or_regex_deferred = search_marker in query
         if has_or_regex_deferred:
             marker_idx = query.index(search_marker)
-            deferred_part = query[:marker_idx]
+            # the events are provided by tstats instead of the match-all search expression
+            deferred_part = query[:marker_idx].removeprefix(self.deferred_only_query)
             where_query = query[marker_idx + len(search_marker) :]
 
         # Handle simple deferred expressions appended by the parent's finish_query.
