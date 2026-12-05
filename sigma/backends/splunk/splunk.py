@@ -597,7 +597,8 @@ class SplunkBackend(TextQueryBackend):
         if not self._is_pipeline_filter(cond):
             raise SigmaFeatureNotSupportedByBackendError(
                 "ORing or negating a group with a regular expression without field is not "
-                "supported by Splunk backend",
+                "supported by Splunk backend: the regex command can only filter the events "
+                "found by the search, it can't be part of an OR or NOT expression",
                 source=cond.source,
             )
         regex = self.convert_value_re(cond.value, state)
