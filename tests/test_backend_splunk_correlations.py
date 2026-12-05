@@ -385,7 +385,7 @@ correlation:
     assert splunk_backend.convert(correlation_rule) == [
         """| multisearch
 [ search fieldA="value1" fieldB="value2" | eval event_type="base_rule" ]
-[ search \n| rex field=fieldA "(?<fieldAMatch>value1)"
+[ search *\n| rex field=fieldA "(?<fieldAMatch>value1)"
 | eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")
 | rex field=fieldB "(?<fieldBMatch>value2)"
 | eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")

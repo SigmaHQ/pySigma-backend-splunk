@@ -65,13 +65,6 @@ pytestmark = [
     pytest.mark.filterwarnings("ignore::urllib3.exceptions.InsecureRequestWarning"),
 ]
 
-# Queries that start with a pipeline command instead of a search expression don't match any
-# events if they are run as they are.
-XFAIL_LEADING_PIPELINE = pytest.mark.xfail(
-    reason="Query starts with a pipeline command without a preceding search expression",
-    strict=True,
-)
-
 DEFAULT_TIMESTAMP = "2024-01-01T00:00:00Z"
 
 # Events for detection tests. Each event has a unique id that is used to verify which events
@@ -661,7 +654,6 @@ def detection_rule(
             """,
             {"basic1", "basic3"},
             id="regex_or",
-            marks=XFAIL_LEADING_PIPELINE,
         ),
         pytest.param(
             """
@@ -675,7 +667,6 @@ def detection_rule(
             """,
             {"basic2", "basic3"},
             id="regex_negated_and",
-            marks=XFAIL_LEADING_PIPELINE,
         ),
         pytest.param(
             """
@@ -936,3 +927,62 @@ correlation:
     )
     results = run(splunk, query)
     assert sorted(r["user"] for r in results) == ["eve", "hank"], query
+
+
+REGEX_OR_RULE = """
+title: {name}
+name: {name}
+status: test
+logsource:
+    category: test
+detection:
+    selection_regex:
+        corrEvent|re: '^{event}$'
+    selection_other:
+        corrEvent: not_existing
+    condition: 1 of selection_*
+---"""
+
+
+def test_connect_correlation_event_count_regex_or(splunk, backend):
+    query = correlation_query(
+        backend,
+        REGEX_OR_RULE.format(name="failed_login", event="login_failed")
+        + """
+title: Many failed logins
+status: test
+correlation:
+    type: event_count
+    rules:
+        - failed_login
+    group-by:
+        - user
+    timespan: 1h
+    condition:
+        gte: 3
+""",
+    )
+    results = run(splunk, query)
+    assert [(r["user"], r["event_count"]) for r in results] == [("alice", "3")], query
+
+
+def test_connect_correlation_temporal_regex_or(splunk, backend):
+    query = correlation_query(
+        backend,
+        REGEX_OR_RULE.format(name="recon", event="recon")
+        + base_rule("exfil", "exfil")
+        + """
+title: Recon and exfiltration
+status: test
+correlation:
+    type: temporal
+    rules:
+        - recon
+        - exfil
+    group-by:
+        - user
+    timespan: 1h
+""",
+    )
+    results = run(splunk, query)
+    assert sorted(r["user"] for r in results) == ["eve", "gina", "hank"], query
