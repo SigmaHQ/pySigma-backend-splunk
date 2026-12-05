@@ -1543,3 +1543,67 @@ detection:
         SigmaFeatureNotSupportedByBackendError, match="Invalid 'tstats_span'"
     ):
         splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
+
+
+def test_splunk_escaped_wildcard_as_regex(splunk_backend: SplunkBackend):
+    """The search command can't escape *, so a literal * is matched with a regular expression."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo\*bar'
+                    fieldB|contains: 'x\*y'
+                    fieldC: valueC
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
+    ]
+
+
+def test_splunk_escaped_wildcard_not_in_in_expression(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                    fieldA:
+                        - 'foo\*bar'
+                        - valueA
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo\\\\*bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
+    ]
+
+
+def test_splunk_escaped_wildcard_keyword(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    - 'foo\*bar'
+                condition: keywords
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\\\*bar"']
