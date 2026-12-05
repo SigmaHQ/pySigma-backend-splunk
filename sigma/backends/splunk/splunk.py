@@ -19,6 +19,7 @@ from sigma.conditions import (
     ConditionValueExpression,
 )
 from sigma.types import (
+    SigmaCIDRExpression,
     SigmaCompareExpression,
     SigmaRegularExpression,
     SigmaRegularExpressionFlag,
@@ -82,6 +83,29 @@ def check_deferred_field(name: Optional[str], source: Any = None) -> Optional[st
             source=source,
         )
     return name
+
+
+def convert_cidr(
+    backend: TextQueryBackend, cond: ConditionFieldEqualsValueExpression
+) -> str:
+    """
+    Fill the backend's CIDR template with an escaped and quoted field name.
+
+    pySigma's TextQueryBackend.convert_condition_field_eq_val_cidr inserts the field name as it
+    is, so it would bypass the check in escape_and_quote_field.
+    """
+    cidr = cond.value
+    if not isinstance(cidr, SigmaCIDRExpression):
+        raise TypeError(
+            f"Expected SigmaCIDRExpression for cond.value, got {type(cidr)}"
+        )
+    return backend.cidr_expression.format(
+        field=backend.escape_and_quote_field(cond.field),
+        value=str(cidr.network),
+        network=cidr.network.network_address,
+        prefixlen=cidr.network.prefixlen,
+        netmask=cidr.network.netmask,
+    )
 
 
 def table_fields(fields: List[str], quote: str, source: Any = None) -> List[str]:
@@ -408,6 +432,13 @@ class SplunkBackend(TextQueryBackend):
         check_identifier(field_name)
         return super().escape_and_quote_field(field_name)
 
+    def convert_condition_field_eq_val_cidr(
+        self,
+        cond: ConditionFieldEqualsValueExpression,
+        state: "sigma.conversion.state.ConversionState",
+    ) -> str:
+        return convert_cidr(self, cond)
+
     def compare_precedence(self, outer, inner) -> bool:
         """
         Always group an AND nested inside an OR (and, via the precedence tuple, an OR nested
@@ -425,7 +456,9 @@ class SplunkBackend(TextQueryBackend):
         return super().compare_precedence(outer, inner)
 
     @staticmethod
-    def _is_pipeline_filter(cond: ConditionFieldEqualsValueExpression) -> bool:
+    def _is_pipeline_filter(
+        cond: Union[ConditionFieldEqualsValueExpression, ConditionValueExpression],
+    ) -> bool:
         """
         Return True if cond can be applied as its own pipeline command after the main search.
 
@@ -582,6 +615,37 @@ class SplunkBackend(TextQueryBackend):
         return SplunkDeferredRegularExpression(
             state, cond.field, super().convert_condition_field_eq_val_re(cond, state)
         ).postprocess(None, cond)
+
+    def convert_condition_val_re(
+        self,
+        cond: ConditionValueExpression,
+        state: "sigma.conversion.state.ConversionState",
+    ) -> SplunkDeferredRegularExpression:
+        """
+        Defer a regular expression without field to a pipelined regex command on _raw.
+
+        The search command has no regular expression syntax, so the expression can't be part
+        of the main search expression.
+        """
+        if not self._is_pipeline_filter(cond):
+            raise SigmaFeatureNotSupportedByBackendError(
+                "ORing or negating a group with a regular expression without field is not "
+                "supported by Splunk backend: the regex command can only filter the events "
+                "found by the search, it can't be part of an OR or NOT expression",
+                source=cond.source,
+            )
+        regex = self.convert_value_re(cond.value, state)
+        if "\n" in regex or "\r" in regex:
+            # Line breaks separate the pipeline commands of the generated query, which the
+            # output formats rely on. Use \n or \r in the regular expression instead.
+            raise SigmaFeatureNotSupportedByBackendError(
+                "Line breaks in a regular expression without field are not supported by "
+                "Splunk backend",
+                source=cond.source,
+            )
+        return SplunkDeferredRegularExpression(state, "_raw", regex).postprocess(
+            None, cond
+        )
 
     def convert_condition_field_eq_field(
         self,
