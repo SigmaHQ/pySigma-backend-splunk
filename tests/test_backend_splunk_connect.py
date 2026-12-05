@@ -528,10 +528,45 @@ def detection_rule(
             """,
             {"star1"},
             id="escaped_wildcard",
-            marks=pytest.mark.xfail(
-                reason="Splunk search doesn't support escaping of the * wildcard",
-                strict=True,
-            ),
+        ),
+        pytest.param(
+            """
+            sel:
+                Pattern|contains: 'L\\*S'
+            condition: sel
+            """,
+            {"star1"},
+            id="escaped_wildcard_contains",
+        ),
+        pytest.param(
+            """
+            sel:
+                Pattern: 'lit*\\*star'
+            condition: sel
+            """,
+            {"star1"},
+            id="escaped_and_unescaped_wildcard",
+        ),
+        pytest.param(
+            """
+            sel:
+                id: star1
+                Pattern:
+                    - 'literal\\*star'
+                    - doesnotexist
+            condition: sel
+            """,
+            {"star1"},
+            id="escaped_wildcard_in_list",
+        ),
+        pytest.param(
+            """
+            keywords:
+                - 'literal\\*star'
+            condition: keywords
+            """,
+            {"star1"},
+            id="escaped_wildcard_keyword",
         ),
         pytest.param(
             """

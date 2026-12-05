@@ -16,8 +16,14 @@ from sigma.conditions import (
     ConditionAND,
     ConditionNOT,
     ConditionItem,
+    ConditionValueExpression,
 )
-from sigma.types import SigmaCompareExpression, SigmaString
+from sigma.types import (
+    SigmaCompareExpression,
+    SigmaRegularExpression,
+    SigmaRegularExpressionFlag,
+    SigmaString,
+)
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaError
 from sigma.pipelines.splunk.splunk import (
     splunk_sysmon_process_creation_cim_mapping,
@@ -445,6 +451,69 @@ class SplunkBackend(TextQueryBackend):
             # main search has to match everything.
             return self.deferred_only_query
         return result
+
+    @staticmethod
+    def _has_literal_wildcard(value: Any) -> bool:
+        """
+        Return True if value is a string that contains a literal * character.
+
+        The Splunk search command can't escape the * wildcard, so such a value can't be matched
+        exactly by a search expression.
+        """
+        return isinstance(value, SigmaString) and any(
+            isinstance(part, str) and "*" in part for part in value.s
+        )
+
+    def _convert_literal_wildcard_as_re(
+        self,
+        cond: Union[ConditionFieldEqualsValueExpression, ConditionValueExpression],
+        field: str,
+        anchored: bool,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        """Match a string value that contains a literal * with a case-insensitive regular expression."""
+        regex = cond.value.convert(
+            escape_char="\\",
+            wildcard_multi=".*",
+            wildcard_single=".",
+            add_escaped=".*+?^$[](){}\\|",
+        )
+        if anchored:
+            regex = f"^{regex}$"
+        regex_value = SigmaRegularExpression(regex)
+        regex_value.add_flag(SigmaRegularExpressionFlag.IGNORECASE)
+        cond_re = ConditionFieldEqualsValueExpression(field, regex_value)
+        cond_re.postprocess(None, cond.parent, cond.source)
+        return self.convert_condition_field_eq_val_re(cond_re, state)
+
+    def convert_condition_field_eq_val_str(
+        self,
+        cond: ConditionFieldEqualsValueExpression,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        if self._has_literal_wildcard(cond.value):
+            return self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
+        return super().convert_condition_field_eq_val_str(cond, state)
+
+    def convert_condition_val_str(
+        self,
+        cond: ConditionValueExpression,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        if self._has_literal_wildcard(cond.value):
+            # keywords match anywhere in the raw event
+            return self._convert_literal_wildcard_as_re(cond, "_raw", False, state)
+        return super().convert_condition_val_str(cond, state)
+
+    def decide_convert_condition_as_in_expression(
+        self,
+        cond: Union[ConditionOR, ConditionAND],
+        state: ConversionState,
+    ) -> bool:
+        # values with a literal * are converted into regular expressions
+        if any(self._has_literal_wildcard(getattr(arg, "value", None)) for arg in cond.args):
+            return False
+        return super().decide_convert_condition_as_in_expression(cond, state)
 
     def convert_condition_field_eq_val_re(
         self,
