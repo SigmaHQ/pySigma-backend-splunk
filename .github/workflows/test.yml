@@ -39,3 +39,30 @@ jobs:
           label: Coverage
           message: ${{ env.COVERAGE }}
           color: ${{ env.COVERAGE_COLOR }}
+
+  integration:
+    # Runs the generated queries against a real Splunk instance. The Splunk image is only
+    # available for amd64 Linux, so this job doesn't run in the OS matrix above.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Splunk
+        run: docker compose up -d
+      - name: Install Poetry
+        run: pipx install poetry
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: poetry
+      - name: Install dependencies
+        run: poetry install
+      - name: Wait for Splunk
+        run: docker compose up -d --wait --wait-timeout 600
+      - name: Run integration tests
+        env:
+          SPLUNK_INTEGRATION_REQUIRED: "1"
+        run: poetry run pytest tests/test_backend_splunk_connect.py -vv
+      - name: Show Splunk logs
+        if: failure()
+        run: docker compose logs splunk
