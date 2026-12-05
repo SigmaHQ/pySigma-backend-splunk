@@ -106,6 +106,8 @@ DETECTION_EVENTS: List[Dict[str, Any]] = [
     {"id": "pipe1", "Message": "a | b = c"},
     {"id": "star1", "Pattern": "literal*star"},
     {"id": "star2", "Pattern": "literalXstar"},
+    {"id": "star3", "Pattern": "C:\\Temp\\star*file.txt"},
+    {"id": "star4", "Pattern": "C:\\Temp\\starXfile.txt"},
     {"id": "space1", "field name": "value with space"},
     {"id": "space2", "field name": "other value"},
     {"id": "ip1", "ipfield": "192.168.1.1"},
@@ -567,6 +569,26 @@ def detection_rule(
             """,
             {"star1"},
             id="escaped_wildcard_keyword",
+        ),
+        pytest.param(
+            """
+            sel:
+                Pattern|startswith: 'C:\\Temp\\star\\*'
+            condition: sel
+            """,
+            {"star3"},
+            id="escaped_wildcard_path",
+        ),
+        pytest.param(
+            """
+            sel:
+                Pattern|startswith: 'literal'
+            filter:
+                Pattern: 'literal\\*star'
+            condition: sel and not filter
+            """,
+            {"star2"},
+            id="escaped_wildcard_negated",
         ),
         pytest.param(
             """
