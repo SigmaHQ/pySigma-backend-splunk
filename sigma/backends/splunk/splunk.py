@@ -16,8 +16,16 @@ from sigma.conditions import (
     ConditionAND,
     ConditionNOT,
     ConditionItem,
+    ConditionValueExpression,
 )
-from sigma.types import SigmaCIDRExpression, SigmaCompareExpression, SigmaString
+from sigma.types import (
+    SigmaCIDRExpression,
+    SigmaCompareExpression,
+    SigmaRegularExpression,
+    SigmaRegularExpressionFlag,
+    SigmaString,
+    SpecialChars,
+)
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaError
 from sigma.pipelines.splunk.splunk import (
     splunk_sysmon_process_creation_cim_mapping,
@@ -476,6 +484,102 @@ class SplunkBackend(TextQueryBackend):
             return self.deferred_only_query
         return result
 
+    @staticmethod
+    def _has_literal_wildcard(value: Any) -> bool:
+        """
+        Return True if value is a string that contains a literal * character.
+
+        The Splunk search command can't escape the * wildcard, so such a value can't be matched
+        exactly by a search expression.
+        """
+        return isinstance(value, SigmaString) and any(
+            isinstance(part, str) and "*" in part for part in value.s
+        )
+
+    def _convert_literal_wildcard_as_re(
+        self,
+        cond: Union[ConditionFieldEqualsValueExpression, ConditionValueExpression],
+        field: str,
+        anchored: bool,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        """Match a string value that contains a literal * with a case-insensitive regular expression."""
+        regex = cond.value.convert(
+            escape_char="\\",
+            wildcard_multi=".*",
+            wildcard_single=".",
+            add_escaped=".*+?^$[](){}\\|",
+        )
+        if anchored:
+            regex = f"^{regex}$"
+        regex_value = SigmaRegularExpression(regex)
+        regex_value.add_flag(SigmaRegularExpressionFlag.IGNORECASE)
+        cond_re = ConditionFieldEqualsValueExpression(field, regex_value)
+        cond_re.postprocess(None, cond.parent, cond.source)
+        return self.convert_condition_field_eq_val_re(cond_re, state)
+
+    @staticmethod
+    def _literal_wildcard_prefilter(value: SigmaString) -> Optional[SigmaString]:
+        """
+        Return a search value that matches a superset of the events matched by value, which
+        contains a literal *: the part before the first literal * followed by a wildcard.
+
+        Splunk splits values at * when indexing them, so a search term with a wildcard in the
+        middle of a word doesn't find them. A wildcard at the end of the term does. Return None
+        if there is no such part or if it contains a wildcard itself.
+        """
+        prefix_len = 0
+        for part in value.s:
+            if not isinstance(part, str):
+                return None
+            if "*" in part:
+                prefix_len += part.index("*")
+                break
+            prefix_len += len(part)
+        if prefix_len == 0:
+            return None
+        return value[:prefix_len] + SpecialChars.WILDCARD_MULTI
+
+    def convert_condition_field_eq_val_str(
+        self,
+        cond: ConditionFieldEqualsValueExpression,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        if self._has_literal_wildcard(cond.value):
+            result = self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
+            prefilter = self._literal_wildcard_prefilter(cond.value)
+            # The regular expression is a pipeline command after the main search if the value is
+            # only combined by AND. Then the main search can use the search index to retrieve a
+            # superset of the matching events. A negated or OR-ed prefilter would remove events.
+            if prefilter is not None and all(
+                c is ConditionAND for c in cond.parent_chain_condition_classes()
+            ):
+                cond_prefilter = ConditionFieldEqualsValueExpression(cond.field, prefilter)
+                cond_prefilter.postprocess(None, cond.parent, cond.source)
+                return super().convert_condition_field_eq_val_str(cond_prefilter, state)
+            return result
+        return super().convert_condition_field_eq_val_str(cond, state)
+
+    def convert_condition_val_str(
+        self,
+        cond: ConditionValueExpression,
+        state: ConversionState,
+    ) -> Union[str, DeferredQueryExpression]:
+        if self._has_literal_wildcard(cond.value):
+            # keywords match anywhere in the raw event
+            return self._convert_literal_wildcard_as_re(cond, "_raw", False, state)
+        return super().convert_condition_val_str(cond, state)
+
+    def decide_convert_condition_as_in_expression(
+        self,
+        cond: Union[ConditionOR, ConditionAND],
+        state: ConversionState,
+    ) -> bool:
+        # values with a literal * are converted into regular expressions
+        if any(self._has_literal_wildcard(getattr(arg, "value", None)) for arg in cond.args):
+            return False
+        return super().decide_convert_condition_as_in_expression(cond, state)
+
     def convert_condition_field_eq_val_re(
         self,
         cond: ConditionFieldEqualsValueExpression,
@@ -560,8 +664,11 @@ class SplunkBackend(TextQueryBackend):
                 )
                 SplunkDeferredORRegularExpression.reset()
                 state.deferred[:] = remaining_deferred
+                # The rex/eval commands need events from a preceding search expression:
+                # a query starting with a pipeline command doesn't match anything.
                 query = (
-                    self.deferred_start
+                    self.deferred_only_query
+                    + self.deferred_start
                     + self.deferred_separator.join(deferred_regex_or_expressions)
                     + "\n| search "
                     + query
@@ -641,6 +748,8 @@ class SplunkBackend(TextQueryBackend):
             # expression stays intact in the trailing | search stage.
             if prefix_parts and not self._has_top_level_or(search_query):
                 prefix = " ".join(prefix_parts)
+                # the hoisted terms replace the match-all search expression
+                deferred_part = deferred_part.removeprefix(self.deferred_only_query)
                 query = prefix + deferred_part + search_marker + remaining_query
 
         if isinstance(rule, SigmaRule) and rule.fields:
@@ -717,13 +826,17 @@ class SplunkBackend(TextQueryBackend):
         # Generate per-rule first-occurrence stats. Field aliases use only word chars so
         # they are safe as unquoted Splunk field names in | where expressions.
         safe_ids = [re.sub(r"[^\w]", "_", rid) for rid in rule_ids]     # TODO: in Python 3.11 f-strings can't contain a backslash. If this Python version is deprecated, the code can be simplified.
+        # The event time is saved before | bin _time rounds it down to the start of the time
+        # bucket. Otherwise all events of a bucket would have the same time and their order
+        # couldn't be compared.
         first_time_stats = "".join(
-            f' earliest(eval(if(event_type="{rid}",_time,null())))'
+            f' min(eval(if(event_type="{rid}",_sigma_event_time,null())))'
             f" as first_{safe_id}"
             for rid, safe_id in zip(rule_ids, safe_ids)
         )
 
         aggregate = (
+            f"| eval _sigma_event_time=_time\n"
             f"| bin _time span={timespan}\n"
             f"| stats dc(event_type) as event_type_count"
             f"{fields_expr}{first_time_stats} by _time{groupby}"
@@ -830,12 +943,13 @@ class SplunkBackend(TextQueryBackend):
         where_query = query
 
         # Handle OR regex deferred expressions prepended by finish_query.
-        # Format: \n| rex ...\n| eval ...\n| search <query>
+        # Format: *\n| rex ...\n| eval ...\n| search <query>
         search_marker = "\n| search "
         has_or_regex_deferred = search_marker in query
         if has_or_regex_deferred:
             marker_idx = query.index(search_marker)
-            deferred_part = query[:marker_idx]
+            # the events are provided by tstats instead of the match-all search expression
+            deferred_part = query[:marker_idx].removeprefix(self.deferred_only_query)
             where_query = query[marker_idx + len(search_marker) :]
 
         # Handle simple deferred expressions appended by the parent's finish_query.
