@@ -12,8 +12,9 @@ environment:
 A matching instance can be started with `docker compose up -d --wait` (see docker-compose.yml).
 
 The test setup creates an index, a sourcetype with search-time JSON field extraction and a
-dedicated user whose role restricts all searches to the events ingested by the current test run.
-Nothing is deleted, so the tests can be run repeatedly against the same instance.
+dedicated user whose role can only search this index. Events of previous test runs are removed
+from the index with the delete command before the test events are ingested, so the tests can be
+run repeatedly against the same instance, but not concurrently.
 """
 
 import json
@@ -21,7 +22,6 @@ import os
 import secrets
 import textwrap
 import time
-import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
 import pytest
@@ -245,13 +245,11 @@ def splunk() -> SplunkConnection:
     """
     Prepare the Splunk instance and ingest the test events.
 
-    Returns a connection authenticated as a test user that only sees the events of this run.
+    Returns a connection authenticated as a test user that only sees the test index.
     """
     admin = SplunkConnection(
         SPLUNK_URL, (SPLUNK_USERNAME, SPLUNK_PASSWORD), SPLUNK_VERIFY_TLS
     )
-    run_source = f"pysigma-test-{uuid.uuid4().hex}"
-
     admin.create_or_update(
         "/servicesNS/nobody/search/configs/conf-props",
         SOURCETYPE,
@@ -265,32 +263,38 @@ def splunk() -> SplunkConnection:
     )
     if not admin.exists(f"/services/data/indexes/{INDEX}"):
         admin.request("POST", "/services/data/indexes", data={"name": INDEX})
+    # The role only searches the test index. It must not have a search filter, because Splunk
+    # adds the filter to each search and would turn an empty search expression of a generated
+    # query into a valid one.
     admin.create_or_update(
         "/services/authorization/roles",
         TEST_ROLE,
-        imported_roles="user",
+        capabilities="search",
+        imported_roles="",
         srchIndexesAllowed=INDEX,
         srchIndexesDefault=INDEX,
-        srchFilter=f'source="{run_source}"',
+        srchFilter="",
     )
     test_password = secrets.token_urlsafe(24)
     admin.create_or_update(
         "/services/authentication/users",
         TEST_USER,
         password=test_password,
-        roles=TEST_ROLE,
-    )
-
-    admin.request(
-        "POST",
-        "/services/receivers/simple",
-        params={"index": INDEX, "sourcetype": SOURCETYPE, "source": run_source},
-        data="\n".join(json.dumps(event) for event in EVENTS).encode(),
+        # can_delete is required to remove the events of previous test runs
+        roles=[TEST_ROLE, "can_delete"],
     )
 
     connection = SplunkConnection(
         SPLUNK_URL, (TEST_USER, test_password), SPLUNK_VERIFY_TLS
     )
+    connection.search("search * | delete")
+    admin.request(
+        "POST",
+        "/services/receivers/simple",
+        params={"index": INDEX, "sourcetype": SOURCETYPE, "source": "pysigma-test"},
+        data="\n".join(json.dumps(event) for event in EVENTS).encode(),
+    )
+
     deadline = time.monotonic() + 120
     while True:
         count = int(connection.search("search * | stats count")[0]["count"])
