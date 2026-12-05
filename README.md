@@ -59,9 +59,9 @@ poetry run pytest tests/test_backend_splunk_connect.py
 The tests can be pointed to another instance with the environment variables `SPLUNK_URL`
 (default: `https://localhost:8089`), `SPLUNK_USERNAME` (default: `admin`) and
 `SPLUNK_PASSWORD` (default: `sigmahq-test`). They create the index `sigma_test`, the
-sourcetype `sigma_json` and the user and role `sigma_test_runner` and restrict all test searches
-to the events ingested by the test run, so they should still only be run against test
-instances. Set `SPLUNK_INTEGRATION_REQUIRED=1` to let the tests fail instead of being skipped
+sourcetype `sigma_json` and the user and role `sigma_test_runner`, which can only search this
+index. Events of previous test runs in this index are deleted. The tests should only be run
+against test instances. Set `SPLUNK_INTEGRATION_REQUIRED=1` to let the tests fail instead of being skipped
 if Splunk is not reachable.
 
 This backend is currently maintained by:
