@@ -1564,7 +1564,7 @@ def test_splunk_escaped_wildcard_as_regex(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
+        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
     ]
 
 
@@ -1607,3 +1607,73 @@ def test_splunk_escaped_wildcard_keyword(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\\\*bar"']
+
+
+def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
+    """The part before the first literal * is used as search term to use the search index."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA|startswith: 'C:\Temp\foo\*'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldA="C:\\\\Temp\\\\foo*"\n| regex fieldA="(?i)^C:\\\\\\\\Temp\\\\\\\\foo\\\\*.*$"'
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(r"\*foo", id="leading_literal_wildcard"),
+        pytest.param(r"f*oo\*bar", id="wildcard_before_literal_wildcard"),
+        pytest.param(r"f?oo\*bar", id="single_wildcard_before_literal_wildcard"),
+    ],
+)
+def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, value):
+    rule = SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: '{value}'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule)[0].startswith("*\n| regex fieldA=")
+
+
+def test_splunk_escaped_wildcard_negated_no_prefilter(splunk_backend: SplunkBackend):
+    """A negated prefilter would remove events that don't match the value."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                filter:
+                    fieldA: 'foo\*bar'
+                condition: sel and not filter
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| regex fieldA!="(?i)^foo\\\\*bar$"'
+    ]

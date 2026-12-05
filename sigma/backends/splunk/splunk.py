@@ -23,6 +23,7 @@ from sigma.types import (
     SigmaRegularExpression,
     SigmaRegularExpressionFlag,
     SigmaString,
+    SpecialChars,
 )
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaError
 from sigma.pipelines.splunk.splunk import (
@@ -486,13 +487,46 @@ class SplunkBackend(TextQueryBackend):
         cond_re.postprocess(None, cond.parent, cond.source)
         return self.convert_condition_field_eq_val_re(cond_re, state)
 
+    @staticmethod
+    def _literal_wildcard_prefilter(value: SigmaString) -> Optional[SigmaString]:
+        """
+        Return a search value that matches a superset of the events matched by value, which
+        contains a literal *: the part before the first literal * followed by a wildcard.
+
+        Splunk splits values at * when indexing them, so a search term with a wildcard in the
+        middle of a word doesn't find them. A wildcard at the end of the term does. Return None
+        if there is no such part or if it contains a wildcard itself.
+        """
+        prefix_len = 0
+        for part in value.s:
+            if not isinstance(part, str):
+                return None
+            if "*" in part:
+                prefix_len += part.index("*")
+                break
+            prefix_len += len(part)
+        if prefix_len == 0:
+            return None
+        return value[:prefix_len] + SpecialChars.WILDCARD_MULTI
+
     def convert_condition_field_eq_val_str(
         self,
         cond: ConditionFieldEqualsValueExpression,
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
         if self._has_literal_wildcard(cond.value):
-            return self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
+            result = self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
+            prefilter = self._literal_wildcard_prefilter(cond.value)
+            # The regular expression is a pipeline command after the main search if the value is
+            # only combined by AND. Then the main search can use the search index to retrieve a
+            # superset of the matching events. A negated or OR-ed prefilter would remove events.
+            if prefilter is not None and all(
+                c is ConditionAND for c in cond.parent_chain_condition_classes()
+            ):
+                cond_prefilter = ConditionFieldEqualsValueExpression(cond.field, prefilter)
+                cond_prefilter.postprocess(None, cond.parent, cond.source)
+                return super().convert_condition_field_eq_val_str(cond_prefilter, state)
+            return result
         return super().convert_condition_field_eq_val_str(cond, state)
 
     def convert_condition_val_str(
