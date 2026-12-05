@@ -1,0 +1,18 @@
+# Splunk instance for the integration tests in tests/test_backend_splunk_connect.py
+#
+#   docker compose up -d --wait
+#   poetry run pytest tests/test_backend_splunk_connect.py
+#
+# Starting the container accepts the Splunk General Terms and the license agreement. The
+# instance runs with the Splunk Enterprise trial license and is only intended for testing.
+services:
+  splunk:
+    image: splunk/splunk:${SPLUNK_VERSION:-latest}
+    platform: linux/amd64
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-sigmahq-test}
+    ports:
+      - "127.0.0.1:8089:8089" # management API used by the tests
+      - "127.0.0.1:8000:8000" # web interface, useful for debugging

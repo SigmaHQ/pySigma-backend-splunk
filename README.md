@@ -44,6 +44,26 @@ representation in the Sigma standard:
 * `tstats_aggregation`: a raw aggregation string appended verbatim after `count` (advanced
   use). When set, it takes precedence over `tstats_aggregations`.
 
+## Integration tests
+
+`tests/test_backend_splunk_connect.py` converts Sigma rules and runs the resulting queries
+against a real Splunk instance to verify that they are accepted by Splunk and match the
+expected events. These tests are skipped if no Splunk instance is reachable. A local instance
+can be started with Docker (amd64 only):
+
+```
+docker compose up -d --wait
+poetry run pytest tests/test_backend_splunk_connect.py
+```
+
+The tests can be pointed to another instance with the environment variables `SPLUNK_URL`
+(default: `https://localhost:8089`), `SPLUNK_USERNAME` (default: `admin`) and
+`SPLUNK_PASSWORD` (default: `sigmahq-test`). They create the index `sigma_test`, the
+sourcetype `sigma_json` and the user and role `sigma_test_runner` and restrict all test searches
+to the events ingested by the test run, so they should still only be run against test
+instances. Set `SPLUNK_INTEGRATION_REQUIRED=1` to let the tests fail instead of being skipped
+if Splunk is not reachable.
+
 This backend is currently maintained by:
 
 * [Thomas Patzke](https://github.com/thomaspatzke/)
