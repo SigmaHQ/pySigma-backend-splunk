@@ -3,6 +3,7 @@ from sigma.conversion.state import ConversionState
 from sigma.conversion.base import TextQueryBackend, DeferredQueryExpression
 from sigma.conditions import (
     ConditionAND,
+    ConditionFieldEqualsValueExpression,
     ConditionNOT,
     ConditionOR,
     ConditionItem,
@@ -12,7 +13,7 @@ from sigma.rule import SigmaRule
 from sigma.types import SigmaCompareExpression, SigmaString
 import sigma
 from typing import ClassVar, Dict, List, Optional, Pattern, Tuple, Union
-from sigma.backends.splunk.splunk import check_identifier, table_fields
+from sigma.backends.splunk.splunk import check_identifier, convert_cidr, table_fields
 
 
 class SplunkSPL2Backend(TextQueryBackend):
@@ -128,6 +129,11 @@ class SplunkSPL2Backend(TextQueryBackend):
         """Field names are quoted but not escaped: reject names that could break out of the quotes."""
         check_identifier(field_name)
         return super().escape_and_quote_field(field_name)
+
+    def convert_condition_field_eq_val_cidr(
+        self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
+    ) -> str:
+        return convert_cidr(self, cond)
 
     def _table_fields(self, rule: SigmaRule) -> str:
         if not rule.fields:
