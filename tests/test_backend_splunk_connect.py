@@ -853,11 +853,6 @@ correlation:
     assert sorted(r["user"] for r in results) == ["eve", "gina", "hank"], query
 
 
-@pytest.mark.xfail(
-    reason="Event order is compared after | bin _time, so events within one time bucket "
-    "always have the same first occurrence time",
-    strict=True,
-)
 def test_connect_correlation_temporal_ordered(splunk, backend):
     query = correlation_query(
         backend,

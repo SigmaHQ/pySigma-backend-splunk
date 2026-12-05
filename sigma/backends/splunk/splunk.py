@@ -687,13 +687,17 @@ class SplunkBackend(TextQueryBackend):
         # Generate per-rule first-occurrence stats. Field aliases use only word chars so
         # they are safe as unquoted Splunk field names in | where expressions.
         safe_ids = [re.sub(r"[^\w]", "_", rid) for rid in rule_ids]     # TODO: in Python 3.11 f-strings can't contain a backslash. If this Python version is deprecated, the code can be simplified.
+        # The event time is saved before | bin _time rounds it down to the start of the time
+        # bucket. Otherwise all events of a bucket would have the same time and their order
+        # couldn't be compared.
         first_time_stats = "".join(
-            f' earliest(eval(if(event_type="{rid}",_time,null())))'
+            f' min(eval(if(event_type="{rid}",_sigma_event_time,null())))'
             f" as first_{safe_id}"
             for rid, safe_id in zip(rule_ids, safe_ids)
         )
 
         aggregate = (
+            f"| eval _sigma_event_time=_time\n"
             f"| bin _time span={timespan}\n"
             f"| stats dc(event_type) as event_type_count"
             f"{fields_expr}{first_time_stats} by _time{groupby}"
