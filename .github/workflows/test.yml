@@ -10,17 +10,18 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ 'ubuntu-latest' ]
-        python-version: [ '3.11', '3.12', '3.13' ]
+        os: ["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install Poetry
         run: pipx install poetry
       - name: Set up Python
-        uses: actions/setup-python@v6.1.0
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: poetry
       - name: Install dependencies
         run: poetry install
       - name: Run tests
@@ -29,8 +30,8 @@ jobs:
         if: ${{ runner.os == 'Linux' && matrix.python-version == '3.13' }}
         run: poetry run python print-coverage.py >> $GITHUB_ENV
       - name: Create coverage badge
-        if: ${{ github.repository == 'SigmaHQ/pySigma-backend-splunk' && github.event_name == 'push' && runner.os == 'Linux' && matrix.python-version == '3.13' }}
-        uses: schneegans/dynamic-badges-action@v1.7.0
+        if: ${{ github.repository == 'SigmaHQ/pySigma-backend-splunk' && github.event_name == 'push' && runner.os == 'Linux' && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14' }}
+        uses: schneegans/dynamic-badges-action@v1.9.0
         with:
           auth: ${{ secrets.GIST_SECRET }}
           gistID: 47c292239759399a6e3c73b0e9656b33
@@ -38,3 +39,30 @@ jobs:
           label: Coverage
           message: ${{ env.COVERAGE }}
           color: ${{ env.COVERAGE_COLOR }}
+
+  integration:
+    # Runs the generated queries against a real Splunk instance. The Splunk image is only
+    # available for amd64 Linux, so this job doesn't run in the OS matrix above.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Splunk
+        run: docker compose up -d
+      - name: Install Poetry
+        run: pipx install poetry
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: poetry
+      - name: Install dependencies
+        run: poetry install
+      - name: Wait for Splunk
+        run: docker compose up -d --wait --wait-timeout 600
+      - name: Run integration tests
+        env:
+          SPLUNK_INTEGRATION_REQUIRED: "1"
+        run: poetry run pytest tests/test_backend_splunk_connect.py -vv
+      - name: Show Splunk logs
+        if: failure()
+        run: docker compose logs splunk

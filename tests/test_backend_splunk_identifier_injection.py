@@ -261,3 +261,82 @@ def test_spl2_plain_fields_unchanged():
     assert SplunkSPL2Backend().convert(col) == [
         'FROM main WHERE fieldA="valueA" | table fieldA, fieldB'
     ]
+
+
+CIDR_QUOTE_RULE = """    sel:
+        'src_ip"|cidr': 10.0.0.0/8
+        note: ' | outputlookup append=false allowlist.csv | search x'
+        'dst_ip"|cidr': 10.0.0.0/8
+    condition: sel"""
+
+
+@pytest.mark.parametrize("fmt", ["default", "savedsearches", "data_model"])
+def test_cidr_field_name_quote_rejected(fmt):
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="field name"):
+        SplunkBackend().convert(rule(CIDR_QUOTE_RULE), fmt)
+
+
+@pytest.mark.parametrize("field", ['a" OR "b', "a\\", "a|b", "a\nb", "a`b`"])
+def test_cidr_field_name_injection_rejected(field):
+    col = rule(
+        """    sel:
+        fieldA|cidr: 10.0.0.0/8
+    condition: sel"""
+    )
+    col.rules[0].detection.detections["sel"].detection_items[0].field = field
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="field name"):
+        SplunkBackend().convert(col)
+
+
+def test_cidr_field_name_with_space_is_quoted():
+    col = rule(
+        """    sel:
+        'Source Address|cidr': 10.0.0.0/8
+    condition: sel"""
+    )
+    assert SplunkBackend().convert(col) == ['"Source Address"="10.0.0.0/8"']
+
+
+def test_cidr_plain_field_name_unchanged():
+    col = rule(
+        """    sel:
+        src.ip|cidr: 10.0.0.0/8
+    condition: sel"""
+    )
+    assert SplunkBackend().convert(col) == ['src.ip="10.0.0.0/8"']
+
+
+@pytest.mark.parametrize("fmt", ["default", "module"])
+def test_spl2_cidr_field_name_quote_rejected(fmt):
+    col = rule(
+        """    sel:
+        'x"|cidr': 10.0.0.0/8
+        fieldB: ' | into other_dataset | where z'
+        'y"|cidr': 10.0.0.0/8
+    condition: sel"""
+    )
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="field name"):
+        SplunkSPL2Backend().convert(col, fmt)
+
+
+@pytest.mark.parametrize("field", ["a' OR 'b", "a\\", "a|b", "a\nb"])
+def test_spl2_cidr_field_name_injection_rejected(field):
+    col = rule(
+        """    sel:
+        fieldA|cidr: 10.0.0.0/8
+    condition: sel"""
+    )
+    col.rules[0].detection.detections["sel"].detection_items[0].field = field
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="field name"):
+        SplunkSPL2Backend().convert(col)
+
+
+def test_spl2_cidr_field_name_with_space_is_quoted():
+    col = rule(
+        """    sel:
+        'Source Address|cidr': 10.0.0.0/8
+    condition: sel"""
+    )
+    assert SplunkSPL2Backend().convert(col) == [
+        "FROM main WHERE cidrmatch(\"10.0.0.0/8\", 'Source Address')"
+    ]

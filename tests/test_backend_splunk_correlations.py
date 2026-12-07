@@ -240,8 +240,9 @@ correlation:
 [ search fieldA="value1" fieldB="value2" | eval event_type="base_rule_1" | rename fieldC as field ]
 [ search fieldA="value3" fieldB="value4" | eval event_type="base_rule_2" | rename fieldD as field ]
 
+| eval _sigma_event_time=_time
 | bin _time span=15m
-| stats dc(event_type) as event_type_count earliest(eval(if(event_type="base_rule_1",_time,null()))) as first_base_rule_1 earliest(eval(if(event_type="base_rule_2",_time,null()))) as first_base_rule_2 by _time fieldC
+| stats dc(event_type) as event_type_count min(eval(if(event_type="base_rule_1",_sigma_event_time,null()))) as first_base_rule_1 min(eval(if(event_type="base_rule_2",_sigma_event_time,null()))) as first_base_rule_2 by _time fieldC
 
 | search event_type_count >= 2
 | where first_base_rule_1 < first_base_rule_2"""
@@ -385,7 +386,7 @@ correlation:
     assert splunk_backend.convert(correlation_rule) == [
         """| multisearch
 [ search fieldA="value1" fieldB="value2" | eval event_type="base_rule" ]
-[ search \n| rex field=fieldA "(?<fieldAMatch>value1)"
+[ search *\n| rex field=fieldA "(?<fieldAMatch>value1)"
 | eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")
 | rex field=fieldB "(?<fieldBMatch>value2)"
 | eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")
