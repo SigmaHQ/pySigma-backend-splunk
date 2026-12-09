@@ -669,6 +669,12 @@ class SplunkBackend(TextQueryBackend):
             state, cond.field, super().convert_condition_field_eq_field(cond, state)
         ).postprocess(None, cond)
 
+    def convert_rule(self, rule: SigmaRule, *args, **kwargs) -> List[Any]:
+        # A rule that failed to convert never reaches the reset in finish_query, and its
+        # field counts would change the variable names in the query of the next rule.
+        SplunkDeferredORRegularExpression.reset()
+        return super().convert_rule(rule, *args, **kwargs)
+
     def finish_query(
         self,
         rule: Union[SigmaRule, SigmaCorrelationRule],
