@@ -1975,3 +1975,39 @@ def test_splunk_keyword_regex_escaped_line_break_kept(splunk_backend: SplunkBack
     assert splunk_backend.convert(keyword_regex_rule("keywords", "a\\nb")) == [
         '*\n| regex _raw="a\\\\nb"'
     ]
+
+
+@pytest.mark.parametrize(
+    "field,name",
+    [
+        ("c-uri", "c_uri"),
+        ("1field", "_1field"),
+        ("Event.1x-y", "_1x_y"),
+        ("fäld", "f_ld"),
+        ("a.", "_"),
+    ],
+)
+def test_splunk_or_regex_group_names_valid(splunk_backend: SplunkBackend, field, name):
+    """The rex group and eval field names are valid PCRE group and eval field names."""
+    result = splunk_backend.convert(
+        SigmaCollection.from_yaml(
+            f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel1:
+                    {field}|re: foo
+                sel2:
+                    fieldB: bar
+                condition: sel1 or sel2
+        """
+        )
+    )
+    assert result == [
+        f'*\n| rex field={field} "(?<{name}Match>foo)"'
+        f'\n| eval {name}Condition=if(isnotnull({name}Match), "true", "false")'
+        f'\n| search {name}Condition="true" OR fieldB="bar"'
+    ]
