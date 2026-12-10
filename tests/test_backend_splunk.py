@@ -1975,3 +1975,30 @@ def test_splunk_keyword_regex_escaped_line_break_kept(splunk_backend: SplunkBack
     assert splunk_backend.convert(keyword_regex_rule("keywords", "a\\nb")) == [
         '*\n| regex _raw="a\\\\nb"'
     ]
+
+
+def test_splunk_or_regex_numbering_after_failed_rule():
+    """A rule that fails to convert must not change the query of the next rule."""
+    rule = """
+title: Test
+status: test
+logsource:
+    category: test_category
+    product: test_product
+detection:
+    sel_re:
+        fieldA|re: foo.*
+    sel_other:
+        {other}
+    condition: sel_re or sel_other
+"""
+    failing = rule.format(other="fieldB|fieldref: fieldC")
+    valid = rule.format(other="fieldB: bar")
+    expected = SplunkBackend().convert(SigmaCollection.from_yaml(valid))
+
+    backend = SplunkBackend(collect_errors=True)
+    result = backend.convert(SigmaCollection.from_yaml(failing + "---" + valid))
+
+    assert len(backend.errors) == 1
+    assert result == expected
+    assert "fieldAMatch2" not in result[0]
