@@ -2163,3 +2163,25 @@ def test_splunk_single_wildcard_keyword(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo.bar"']
+
+
+def test_splunk_fieldref_special_characters(splunk_backend: SplunkBackend):
+    """Field names in the where command are only enclosed in single quotes."""
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    c-uri|fieldref: cs-host
+                condition: sel
+        """
+            )
+        )
+        == ["*\n| where 'c-uri'='cs-host'"]
+    )
