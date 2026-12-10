@@ -535,6 +535,23 @@ class SplunkBackend(TextQueryBackend):
             isinstance(part, str) and "*" in part for part in value.s
         )
 
+    @staticmethod
+    def _has_single_wildcard(value: Any) -> bool:
+        """
+        Return True if value is a string that contains the single character wildcard ?.
+
+        The search command has no single character wildcard: ? would have to become *, which
+        matches any number of characters.
+        """
+        return isinstance(value, SigmaString) and any(
+            part is SpecialChars.WILDCARD_SINGLE for part in value.s
+        )
+
+    @classmethod
+    def _needs_regex(cls, value: Any) -> bool:
+        """Return True if value can't be matched exactly by a search expression."""
+        return cls._has_literal_wildcard(value) or cls._has_single_wildcard(value)
+
     def _convert_literal_wildcard_as_re(
         self,
         cond: Union[ConditionFieldEqualsValueExpression, ConditionValueExpression],
@@ -542,7 +559,10 @@ class SplunkBackend(TextQueryBackend):
         anchored: bool,
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
-        """Match a string value that contains a literal * with a case-insensitive regular expression."""
+        """
+        Match a string value that contains a literal * or the single character wildcard ? with
+        a case-insensitive regular expression.
+        """
         regex = cond.value.convert(
             escape_char="\\",
             wildcard_multi=".*",
@@ -561,7 +581,8 @@ class SplunkBackend(TextQueryBackend):
     def _literal_wildcard_prefilter(value: SigmaString) -> Optional[SigmaString]:
         """
         Return a search value that matches a superset of the events matched by value, which
-        contains a literal *: the part before the first literal * followed by a wildcard.
+        contains a literal * or a single character wildcard: the part before the first literal
+        * or single character wildcard followed by a wildcard.
 
         Splunk splits values at * when indexing them, so a search term with a wildcard in the
         middle of a word doesn't find them. A wildcard at the end of the term does. Return None
@@ -569,6 +590,8 @@ class SplunkBackend(TextQueryBackend):
         """
         prefix_len = 0
         for part in value.s:
+            if part is SpecialChars.WILDCARD_SINGLE:
+                break
             if not isinstance(part, str):
                 return None
             if "*" in part:
@@ -584,7 +607,7 @@ class SplunkBackend(TextQueryBackend):
         cond: ConditionFieldEqualsValueExpression,
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
-        if self._has_literal_wildcard(cond.value):
+        if self._needs_regex(cond.value):
             result = self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
             prefilter = self._literal_wildcard_prefilter(cond.value)
             # The regular expression is a pipeline command after the main search if the value is
@@ -604,7 +627,7 @@ class SplunkBackend(TextQueryBackend):
         cond: ConditionValueExpression,
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
-        if self._has_literal_wildcard(cond.value):
+        if self._needs_regex(cond.value):
             # keywords match anywhere in the raw event
             return self._convert_literal_wildcard_as_re(cond, "_raw", False, state)
         return super().convert_condition_val_str(cond, state)
@@ -614,8 +637,8 @@ class SplunkBackend(TextQueryBackend):
         cond: Union[ConditionOR, ConditionAND],
         state: ConversionState,
     ) -> bool:
-        # values with a literal * are converted into regular expressions
-        if any(self._has_literal_wildcard(getattr(arg, "value", None)) for arg in cond.args):
+        # values with a literal * or ? wildcard are converted into regular expressions
+        if any(self._needs_regex(getattr(arg, "value", None)) for arg in cond.args):
             return False
         return super().decide_convert_condition_as_in_expression(cond, state)
 
