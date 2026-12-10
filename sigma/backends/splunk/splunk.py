@@ -32,6 +32,7 @@ from sigma.pipelines.splunk.splunk import (
     splunk_windows_registry_cim_mapping,
     splunk_windows_file_event_cim_mapping,
     splunk_web_proxy_cim_mapping,
+    splunk_network_connection_cim_mapping,
     splunk_dns_cim_mapping,
 )
 import sigma
@@ -924,7 +925,12 @@ class SplunkBackend(TextQueryBackend):
         data_model = None
         data_set = None
         cim_fields = None
-        if rule.logsource.product and rule.logsource.category:
+        if rule.logsource.category == "network_connection":
+            data_model = "Network_Traffic"
+            data_set = "All_Traffic"
+            cim_fields = " ".join(splunk_network_connection_cim_mapping.values())
+
+        elif rule.logsource.product and rule.logsource.category:
             if rule.logsource.product == "windows":
                 if rule.logsource.category == "process_creation":
                     data_model = "Endpoint"

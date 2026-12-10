@@ -1,4 +1,4 @@
-from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
+from sigma.exceptions import SigmaError, SigmaFeatureNotSupportedByBackendError
 import pytest
 from sigma.backends.splunk import SplunkBackend
 from sigma.backends.splunk.splunk import SplunkDeferredORRegularExpression
@@ -1089,6 +1089,53 @@ Processes.parent_process_path Processes.parent_process_guid Processes.parent_pro
             "\n", " "
         )
     ]
+
+
+def test_splunk_data_model_network_connection():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = """
+title: Test
+status: test
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    sel:
+        SourceIp: 10.0.0.5
+        SourcePort: 49152
+        DestinationIp: 192.0.2.1
+        DestinationPort: 443
+        DestinationHostname: example.com
+        Protocol: tcp
+    condition: sel
+    """
+    assert splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model") == [
+        """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Network_Traffic.All_Traffic where
+All_Traffic.src_ip="10.0.0.5" All_Traffic.src_port=49152 All_Traffic.dest_ip="192.0.2.1" All_Traffic.dest_port=443 All_Traffic.dest="example.com" All_Traffic.transport="tcp"
+by All_Traffic.dest All_Traffic.dest_ip All_Traffic.dest_port All_Traffic.app All_Traffic.transport All_Traffic.src All_Traffic.src_ip All_Traffic.src_port All_Traffic.user
+| `drop_dm_object_name(All_Traffic)`
+| convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime)
+| convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime) """.replace(
+            "\n", " "
+        )
+    ]
+
+
+def test_splunk_data_model_network_connection_unsupported_field():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = """
+title: Test
+status: test
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    sel:
+        Image: C:\\test.exe
+    condition: sel
+    """
+    with pytest.raises(SigmaError, match="network_connection"):
+        splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
 
 
 def test_splunk_data_model_dns_query():
