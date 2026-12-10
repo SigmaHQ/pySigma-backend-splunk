@@ -391,7 +391,7 @@ class SplunkBackend(TextQueryBackend):
     }
     _data_model_identifier_re: ClassVar[Pattern] = re.compile(r"^[\w.]+$")
     _data_model_span_re: ClassVar[Pattern] = re.compile(
-        r"^\d+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|mon|mont|months)?$"
+        r"^\d+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|mon|month|months)?$"
     )
 
     def __init__(
