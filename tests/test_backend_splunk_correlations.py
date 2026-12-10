@@ -490,3 +490,47 @@ correlation:
     assert " ".join(query.split()).endswith(
         '| search (event_types="base_rule_1" event_types="base_rule_2") OR event_types="base_rule_3"'
     )
+
+
+CORRELATION_WITH_BASE_RULE = """
+title: Multiple failed logons
+id: a8418a5a-5fc4-46b5-b23b-6c73beb19d41
+description: Detects multiple failed logins within a certain amount of time
+name: multiple_failed_login
+correlation:
+    type: event_count
+    rules:
+        - failed_login
+    group-by:
+        - User
+    timespan: 10m
+    condition:
+        gte: 10
+---
+title: Single failed login
+id: 53ba33fd-3a50-4468-a5ef-c583635cfa92
+name: failed_login
+logsource:
+    category: test
+detection:
+    selection:
+        EventID:
+            - 529
+            - 4625
+    condition: selection
+"""
+
+
+def test_correlation_rule_savedsearches_uses_correlation_metadata(splunk_backend):
+    # Regression test for issue #41: the stanza must carry the correlation rule's title and
+    # description, not the referenced rule's, and the referenced rule is not output on its own.
+    output = splunk_backend.convert(
+        SigmaCollection.from_yaml(CORRELATION_WITH_BASE_RULE), "savedsearches"
+    )
+    assert "\n[Multiple failed logons]\n" in output
+    assert (
+        "description = Detects multiple failed logins within a certain amount of time" in output
+    )
+    assert "[Single failed login]" not in output
+    assert "| stats count as event_count by _time User" in output
+
