@@ -10,7 +10,11 @@ from sigma.conditions import (
     ConditionValueExpression,
 )
 from sigma.rule import SigmaRule
-from sigma.types import SigmaCompareExpression, SigmaString
+from sigma.types import (
+    SigmaCasedString,
+    SigmaCompareExpression,
+    SigmaString,
+)
 import sigma
 from typing import ClassVar, Dict, List, Optional, Pattern, Tuple, Union
 from sigma.backends.splunk.splunk import check_identifier, convert_cidr, table_fields
@@ -51,12 +55,19 @@ class SplunkSPL2Backend(TextQueryBackend):
     # (or a following quote-escape) and lets rule content change the query structure.
     add_escaped: ClassVar[str] = "%_\\"
 
-    wildcard_match_expression: ClassVar[str] = "{field} LIKE {value}"
+    # SPL2 compares strings case-sensitively (=, IN, LIKE), but Sigma string matching is
+    # case-insensitive by default. Both sides are lowercased: the field with lower(), the
+    # value at conversion time. The |cased modifier keeps the plain case-sensitive comparison.
+    eq_expression: ClassVar[str] = "lower({field})={value}"
+    wildcard_match_expression: ClassVar[str] = "lower({field}) LIKE {value}"
+    case_sensitive_match_expression: ClassVar[str] = "{field}={value}"
+    case_sensitive_wildcard_match_expression: ClassVar[str] = "{field} LIKE {value}"
 
-    re_expression: ClassVar[str] = "match({field}, /(?i){regex}/)"
+    # Regular expressions are case-sensitive as in Sigma. Flags (i, m, s) are prepended as (?ims).
+    re_expression: ClassVar[str] = "match({field}, /{regex}/)"
     re_escape_char: ClassVar[str] = "\\"
     re_escape: ClassVar[Tuple[str]] = ("/",)
-    re_flag_prefix: ClassVar[bool] = False
+    re_flag_prefix: ClassVar[bool] = True
 
     cidr_expression: ClassVar[str] = 'cidrmatch("{value}", {field})'
 
@@ -75,12 +86,13 @@ class SplunkSPL2Backend(TextQueryBackend):
     convert_and_as_in: ClassVar[bool] = False
     in_expressions_allow_wildcards: ClassVar[bool] = False
     field_in_list_expression: ClassVar[str] = "{field} {op} ({list})"
+    field_in_list_lower_expression: ClassVar[str] = "lower({field}) {op} ({list})"
     or_in_operator: ClassVar[Optional[str]] = "IN"
     list_separator: ClassVar[str] = ", "
     field_exists_expression: ClassVar[str] = "{field} IS NOT NULL"
     field_not_exists_expression: ClassVar[str] = "{field} IS NULL"
 
-    unbound_value_str_expression: ClassVar[str] = '_raw LIKE "%{value}%"'
+    unbound_value_str_expression: ClassVar[str] = 'lower(_raw) LIKE "%{value}%"'
     unbound_value_num_expression: ClassVar[str] = '_raw LIKE "%{value}%"'
     unbound_value_re_expression: ClassVar[str] = "match(_raw, /{value}/)"
 
@@ -115,6 +127,9 @@ class SplunkSPL2Backend(TextQueryBackend):
             raise TypeError(
                 f"Expected SigmaString for cond.value, got {type(cond_value)}"
             )
+        cased = isinstance(cond_value, SigmaCasedString)
+        if not cased:
+            cond_value = cond_value.lower()
         # Convert to plain string without quotes, escaping LIKE special chars
         converted = cond_value.convert(
             self.escape_char,
@@ -123,7 +138,79 @@ class SplunkSPL2Backend(TextQueryBackend):
             self.str_quote + self.add_escaped,
             self.filter_chars,
         )
-        return f'_raw LIKE "%{converted}%"'
+        if cased:
+            return f'_raw LIKE "%{converted}%"'
+        return f'lower(_raw) LIKE "%{converted}%"'
+
+    def convert_condition_field_eq_val_str(
+        self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
+    ) -> Union[str, DeferredQueryExpression]:
+        """Case-insensitive string match: lower(field) compared with the lowercased value."""
+        value = cond.value
+        if not isinstance(value, SigmaString):
+            raise TypeError(f"Expected SigmaString for cond.value, got {type(value)}")
+        expr = (
+            self.wildcard_match_expression
+            if value.contains_special()
+            else self.eq_expression
+        )
+        return expr.format(
+            field=self.escape_and_quote_field(cond.field),
+            value=self.convert_value_str(value.lower(), state),
+        )
+
+    def convert_condition_field_eq_val_str_case_sensitive(
+        self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
+    ) -> Union[str, DeferredQueryExpression]:
+        """Case-sensitive string match (|cased): plain = or LIKE without lower()."""
+        value = cond.value
+        if not isinstance(value, SigmaString):
+            raise TypeError(f"Expected SigmaString for cond.value, got {type(value)}")
+        expr = (
+            self.case_sensitive_wildcard_match_expression
+            if value.contains_special()
+            else self.case_sensitive_match_expression
+        )
+        return expr.format(
+            field=self.escape_and_quote_field(cond.field),
+            value=self.convert_value_str(value, state),
+        )
+
+    def decide_convert_condition_as_in_expression(
+        self, cond: Union[ConditionOR, ConditionAND], state: ConversionState
+    ) -> bool:
+        """IN lists are only built from values that share one matching mode: all
+        case-insensitive strings, all |cased strings or all numbers."""
+        if not super().decide_convert_condition_as_in_expression(cond, state):
+            return False
+        kinds = {self._in_value_kind(arg.value) for arg in cond.args}
+        return len(kinds) == 1
+
+    @staticmethod
+    def _in_value_kind(value) -> str:
+        if isinstance(value, SigmaCasedString):
+            return "cased"
+        if isinstance(value, SigmaString):
+            return "str"
+        return "num"
+
+    def convert_condition_as_in_expression(
+        self, cond: Union[ConditionOR, ConditionAND], state: ConversionState
+    ) -> Union[str, DeferredQueryExpression]:
+        first = cond.args[0].value
+        if self._in_value_kind(first) != "str":
+            return super().convert_condition_as_in_expression(cond, state)
+        return self.field_in_list_lower_expression.format(
+            field=self.escape_and_quote_field(cond.args[0].field),
+            op=(
+                self.or_in_operator
+                if isinstance(cond, ConditionOR)
+                else self.and_in_operator
+            ),
+            list=self.list_separator.join(
+                self.convert_value_str(arg.value.lower(), state) for arg in cond.args
+            ),
+        )
 
     def escape_and_quote_field(self, field_name: str) -> str:
         """Field names are quoted but not escaped: reject names that could break out of the quotes."""

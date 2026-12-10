@@ -24,7 +24,7 @@ def test_spl2_and_expression(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE fieldA="valueA" AND fieldB="valueB"'
+        'FROM main WHERE lower(fieldA)="valuea" AND lower(fieldB)="valueb"'
     ]
 
 
@@ -45,7 +45,7 @@ def test_spl2_or_expression(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE fieldA="valueA" OR fieldB="valueB"'
+        'FROM main WHERE lower(fieldA)="valuea" OR lower(fieldB)="valueb"'
     ]
 
 
@@ -69,7 +69,7 @@ def test_spl2_and_or_expression(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE (fieldA IN ("valueA1", "valueA2")) AND (fieldB IN ("valueB1", "valueB2"))'
+        'FROM main WHERE (lower(fieldA) IN ("valuea1", "valuea2")) AND (lower(fieldB) IN ("valueb1", "valueb2"))'
     ]
 
 
@@ -92,7 +92,7 @@ def test_spl2_or_and_expression(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE fieldA="valueA1" AND fieldB="valueB1" OR fieldA="valueA2" AND fieldB="valueB2"'
+        'FROM main WHERE lower(fieldA)="valuea1" AND lower(fieldB)="valueb1" OR lower(fieldA)="valuea2" AND lower(fieldB)="valueb2"'
     ]
 
 
@@ -116,7 +116,7 @@ def test_spl2_in_expression(spl2_backend: SplunkSPL2Backend):
         """
             )
         )
-        == ['FROM main WHERE fieldA IN ("valueA", "valueB", "valueC")']
+        == ['FROM main WHERE lower(fieldA) IN ("valuea", "valueb", "valuec")']
     )
 
 
@@ -142,7 +142,7 @@ def test_spl2_in_expression_with_wildcards(spl2_backend: SplunkSPL2Backend):
             )
         )
         == [
-            'FROM main WHERE fieldA="valueA" OR fieldA LIKE "valueB%" OR fieldA="valueC"'
+            'FROM main WHERE lower(fieldA)="valuea" OR lower(fieldA) LIKE "valueb%" OR lower(fieldA)="valuec"'
         ]
     )
 
@@ -164,7 +164,7 @@ def test_spl2_not_expression(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE fieldA="valueA" AND NOT fieldB="valueB"'
+        'FROM main WHERE lower(fieldA)="valuea" AND NOT lower(fieldB)="valueb"'
     ]
 
 
@@ -183,7 +183,7 @@ def test_spl2_wildcard_match(spl2_backend: SplunkSPL2Backend):
                 condition: sel
         """
     )
-    assert spl2_backend.convert(rule) == ['FROM main WHERE fieldA LIKE "val%ue"']
+    assert spl2_backend.convert(rule) == ['FROM main WHERE lower(fieldA) LIKE "val%ue"']
 
 
 def test_spl2_startswith(spl2_backend: SplunkSPL2Backend):
@@ -200,7 +200,7 @@ def test_spl2_startswith(spl2_backend: SplunkSPL2Backend):
                 condition: sel
         """
     )
-    assert spl2_backend.convert(rule) == ['FROM main WHERE fieldA LIKE "test%"']
+    assert spl2_backend.convert(rule) == ['FROM main WHERE lower(fieldA) LIKE "test%"']
 
 
 def test_spl2_endswith(spl2_backend: SplunkSPL2Backend):
@@ -217,7 +217,7 @@ def test_spl2_endswith(spl2_backend: SplunkSPL2Backend):
                 condition: sel
         """
     )
-    assert spl2_backend.convert(rule) == ['FROM main WHERE fieldA LIKE "%.exe"']
+    assert spl2_backend.convert(rule) == ['FROM main WHERE lower(fieldA) LIKE "%.exe"']
 
 
 def test_spl2_contains(spl2_backend: SplunkSPL2Backend):
@@ -234,7 +234,7 @@ def test_spl2_contains(spl2_backend: SplunkSPL2Backend):
                 condition: sel
         """
     )
-    assert spl2_backend.convert(rule) == ['FROM main WHERE fieldA LIKE "%test%"']
+    assert spl2_backend.convert(rule) == ['FROM main WHERE lower(fieldA) LIKE "%test%"']
 
 
 def test_spl2_regex_query(spl2_backend: SplunkSPL2Backend):
@@ -254,7 +254,7 @@ def test_spl2_regex_query(spl2_backend: SplunkSPL2Backend):
         """
             )
         )
-        == ["FROM main WHERE match(fieldA, /(?i)foo.*bar/)"]
+        == ["FROM main WHERE match(fieldA, /foo.*bar/)"]
     )
 
 
@@ -278,7 +278,7 @@ def test_spl2_regex_query_with_other_conditions(spl2_backend: SplunkSPL2Backend)
             )
         )
         == [
-            'FROM main WHERE match(fieldA, /(?i)foo.*bar/) AND fieldB="foo" AND fieldC="bar"'
+            'FROM main WHERE match(fieldA, /foo.*bar/) AND lower(fieldB)="foo" AND lower(fieldC)="bar"'
         ]
     )
 
@@ -321,7 +321,7 @@ def test_spl2_field_name_with_whitespace(spl2_backend: SplunkSPL2Backend):
         """
             )
         )
-        == ["FROM main WHERE 'field name'=\"valueA\""]
+        == ["FROM main WHERE lower('field name')=\"valuea\""]
     )
 
 
@@ -429,7 +429,7 @@ def test_spl2_fields_output(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule) == [
-        'FROM main WHERE fieldA="valueA" | table fieldA, fieldB'
+        'FROM main WHERE lower(fieldA)="valuea" | table fieldA, fieldB'
     ]
 
 
@@ -448,7 +448,7 @@ def test_spl2_module_output(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule, "module") == [
-        '$result = FROM main WHERE fieldA="valueA"'
+        '$result = FROM main WHERE lower(fieldA)="valuea"'
     ]
 
 
@@ -467,7 +467,7 @@ def test_spl2_custom_dataset():
                 condition: sel
         """
     )
-    assert backend.convert(rule) == ['FROM myindex WHERE fieldA="valueA"']
+    assert backend.convert(rule) == ['FROM myindex WHERE lower(fieldA)="valuea"']
 
 
 def test_spl2_wildcard_escaping_percent(spl2_backend: SplunkSPL2Backend):
@@ -486,7 +486,7 @@ def test_spl2_wildcard_escaping_percent(spl2_backend: SplunkSPL2Backend):
         """
     )
     result = spl2_backend.convert(rule)
-    assert result == ['FROM main WHERE fieldA="100\\%done"']
+    assert result == ['FROM main WHERE lower(fieldA)="100\\%done"']
 
 
 def test_spl2_wildcard_escaping_underscore(spl2_backend: SplunkSPL2Backend):
@@ -505,7 +505,7 @@ def test_spl2_wildcard_escaping_underscore(spl2_backend: SplunkSPL2Backend):
         """
     )
     result = spl2_backend.convert(rule)
-    assert result == ['FROM main WHERE fieldA="some\\_value"']
+    assert result == ['FROM main WHERE lower(fieldA)="some\\_value"']
 
 
 def test_spl2_example_simple_rule(spl2_backend: SplunkSPL2Backend):
@@ -526,7 +526,7 @@ def test_spl2_example_simple_rule(spl2_backend: SplunkSPL2Backend):
     )
     result = spl2_backend.convert(rule)
     assert result == [
-        'FROM main WHERE ParentImage LIKE "%\\\\httpd.exe" AND Image LIKE "%\\\\cmd.exe"'
+        'FROM main WHERE lower(ParentImage) LIKE "%\\\\httpd.exe" AND lower(Image) LIKE "%\\\\cmd.exe"'
     ]
 
 
@@ -551,8 +551,8 @@ def test_spl2_backslash_escaping(spl2_backend: SplunkSPL2Backend):
     )
     result = spl2_backend.convert(rule)
     assert result == [
-        r'FROM main WHERE fieldA="C:\\Temp\\" AND fieldB LIKE "%Temp\\" AND '
-        r'fieldC LIKE "%\\a.exe%" OR _raw LIKE "%Temp\\%"'
+        r'FROM main WHERE lower(fieldA)="c:\\temp\\" AND lower(fieldB) LIKE "%temp\\" AND '
+        r'lower(fieldC) LIKE "%\\a.exe%" OR lower(_raw) LIKE "%temp\\%"'
     ]
 
 
@@ -574,7 +574,7 @@ def test_spl2_backslash_quote_cannot_break_out_of_string(
         """
     )
     result = spl2_backend.convert(rule)
-    assert result == [r'FROM main WHERE Image="x\\\" OR true //"']
+    assert result == [r'FROM main WHERE lower(Image)="x\\\" or true //"']
 
 
 def test_spl2_backslash_before_next_value_in_or(spl2_backend: SplunkSPL2Backend):
@@ -594,7 +594,7 @@ def test_spl2_backslash_before_next_value_in_or(spl2_backend: SplunkSPL2Backend)
         """
     )
     result = spl2_backend.convert(rule)
-    assert result == [r'FROM main WHERE fieldA="a\\" OR fieldB=" OR true OR fieldB="']
+    assert result == [r'FROM main WHERE lower(fieldA)="a\\" OR lower(fieldB)=" or true or fieldb="']
 
 
 def test_spl2_example_exists_check(spl2_backend: SplunkSPL2Backend):
@@ -648,7 +648,7 @@ def test_spl2_unbound_keyword(spl2_backend: SplunkSPL2Backend):
         """
             )
         )
-        == ['FROM main WHERE _raw LIKE "%keyword1%" OR _raw LIKE "%keyword2%"']
+        == ['FROM main WHERE lower(_raw) LIKE "%keyword1%" OR lower(_raw) LIKE "%keyword2%"']
     )
 
 
@@ -664,12 +664,11 @@ def test_spl2_regex_no_double_flag(spl2_backend: SplunkSPL2Backend):
                 product: test_product
             detection:
                 sel:
-                    fieldA|re: foo.*bar
+                    fieldA|re|i: foo.*bar
                 condition: sel
         """
         )
     )
-    # There should be exactly one (?i) flag, not two
     assert result == ["FROM main WHERE match(fieldA, /(?i)foo.*bar/)"]
     assert "/(?i)(?i)" not in result[0]
 
@@ -693,7 +692,7 @@ def test_spl2_module_output_with_fields(spl2_backend: SplunkSPL2Backend):
         """
     )
     assert spl2_backend.convert(rule, "module") == [
-        '$result = FROM main WHERE fieldA="valueA" | table fieldA, fieldB'
+        '$result = FROM main WHERE lower(fieldA)="valuea" | table fieldA, fieldB'
     ]
 
 
@@ -710,3 +709,155 @@ def test_spl2_pipeline_allowed_backends():
         "splunk_spl2" in splunk_windows_sysmon_acceleration_keywords().allowed_backends
     )
     assert "splunk_spl2" in splunk_cim_data_model().allowed_backends
+
+
+def _convert(backend: SplunkSPL2Backend, detection: str) -> list:
+    return backend.convert(
+        SigmaCollection.from_yaml(
+            f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+{detection}
+        """
+        )
+    )
+
+
+def test_spl2_case_insensitive_by_default(spl2_backend: SplunkSPL2Backend):
+    """Plain string matches lowercase field and value because SPL2 compares case-sensitively."""
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    Image|endswith: '\\CMD.exe'
+                    CommandLine|contains: 'Invoke-Expression'
+                    User: 'NT AUTHORITY\\SYSTEM'
+                condition: sel
+        """,
+    )
+    assert result == [
+        'FROM main WHERE lower(Image) LIKE "%\\\\cmd.exe" AND '
+        'lower(CommandLine) LIKE "%invoke-expression%" AND '
+        'lower(User)="nt authority\\\\system"'
+    ]
+
+
+def test_spl2_cased_exact(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA|cased: ValueA
+                condition: sel
+        """,
+    )
+    assert result == ['FROM main WHERE fieldA="ValueA"']
+
+
+def test_spl2_cased_wildcards(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA|cased|startswith: Foo
+                    fieldB|cased|endswith: Bar
+                    fieldC|cased|contains: Baz
+                    fieldD|cased: 'A*B?C'
+                condition: sel
+        """,
+    )
+    assert result == [
+        'FROM main WHERE fieldA LIKE "Foo%" AND fieldB LIKE "%Bar" AND '
+        'fieldC LIKE "%Baz%" AND fieldD LIKE "A%B_C"'
+    ]
+
+
+def test_spl2_cased_in_list(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA|cased:
+                        - ValueA
+                        - ValueB
+                condition: sel
+        """,
+    )
+    assert result == ['FROM main WHERE fieldA IN ("ValueA", "ValueB")']
+
+
+def test_spl2_cased_and_uncased_values_not_merged_into_in_list(
+    spl2_backend: SplunkSPL2Backend,
+):
+    result = _convert(
+        spl2_backend,
+        """
+                sel1:
+                    fieldA|cased: ValueA
+                sel2:
+                    fieldA: ValueB
+                condition: 1 of sel*
+        """,
+    )
+    assert result == ['FROM main WHERE fieldA="ValueA" OR lower(fieldA)="valueb"']
+
+
+def test_spl2_numbers_in_list_not_lowercased(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    EventID:
+                        - 4624
+                        - 4625
+                condition: sel
+        """,
+    )
+    assert result == ["FROM main WHERE EventID IN (4624, 4625)"]
+
+
+def test_spl2_numbers_and_strings_not_merged_into_in_list(
+    spl2_backend: SplunkSPL2Backend,
+):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA:
+                        - 4624
+                        - Logon
+                condition: sel
+        """,
+    )
+    assert result == ['FROM main WHERE fieldA=4624 OR lower(fieldA)="logon"']
+
+
+def test_spl2_regex_case_sensitive_by_default(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA|re: 'Foo.*Bar'
+                condition: sel
+        """,
+    )
+    assert result == ["FROM main WHERE match(fieldA, /Foo.*Bar/)"]
+
+
+def test_spl2_regex_flags(spl2_backend: SplunkSPL2Backend):
+    result = _convert(
+        spl2_backend,
+        """
+                sel:
+                    fieldA|re|i: 'foo'
+                    fieldB|re|m|s: '^a.b$'
+                condition: sel
+        """,
+    )
+    assert result == [
+        "FROM main WHERE match(fieldA, /(?i)foo/) AND match(fieldB, /(?ms)^a.b$/)"
+    ]

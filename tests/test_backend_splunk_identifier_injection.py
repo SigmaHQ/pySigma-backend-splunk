@@ -259,7 +259,7 @@ def test_spl2_field_name_quote_rejected():
 def test_spl2_plain_fields_unchanged():
     col = rule(SIMPLE, extra="fields:\n    - fieldA\n    - fieldB")
     assert SplunkSPL2Backend().convert(col) == [
-        'FROM main WHERE fieldA="valueA" | table fieldA, fieldB'
+        'FROM main WHERE lower(fieldA)="valuea" | table fieldA, fieldB'
     ]
 
 
