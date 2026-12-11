@@ -46,7 +46,10 @@ class SplunkSPL2Backend(TextQueryBackend):
     eq_token: ClassVar[str] = "="
 
     field_quote: ClassVar[str] = "'"
-    field_quote_pattern: ClassVar[Pattern] = re.compile(r"^[\w.]+$")
+    # SPL2 field names that start with anything other than an ASCII letter or _, or that
+    # contain anything other than ASCII letters, digits and _ (e.g. ., -, * or non-ASCII
+    # letters), must be enclosed in single quotes.
+    field_quote_pattern: ClassVar[Pattern] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
     str_quote: ClassVar[str] = '"'
     escape_char: ClassVar[str] = "\\"
@@ -261,7 +264,9 @@ class SplunkSPL2Backend(TextQueryBackend):
         if not rule.fields:
             return ""
         return " | table " + ", ".join(
-            table_fields(rule.fields, self.field_quote, rule.source)
+            table_fields(
+                rule.fields, self.field_quote, rule.source, self.field_quote_pattern
+            )
         )
 
     def finalize_query_default(

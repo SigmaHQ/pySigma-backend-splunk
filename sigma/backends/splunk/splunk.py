@@ -110,12 +110,17 @@ def convert_cidr(
     )
 
 
-def table_fields(fields: List[str], quote: str, source: Any = None) -> List[str]:
+def table_fields(
+    fields: List[str],
+    quote: str,
+    source: Any = None,
+    bare_field_re: Pattern = _table_field_re,
+) -> List[str]:
     """Validate `fields:` of a rule and quote those that can't be emitted bare."""
     result = []
     for field in fields:
         check_identifier(field, "table field", source)
-        result.append(field if _table_field_re.match(field) else quote + field + quote)
+        result.append(field if bare_field_re.match(field) else quote + field + quote)
     return result
 
 

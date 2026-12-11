@@ -938,3 +938,62 @@ def test_spl2_regex_flags_with_backslashes_and_slash(spl2_backend: SplunkSPL2Bac
         )
         == [r"FROM main WHERE match(fieldA, /(?i)\d+\/x\/y/)"]
     )
+
+
+@pytest.mark.parametrize(
+    "field,quoted",
+    [
+        ("field_A1", "field_A1"),
+        ("_field", "_field"),
+        ("Event.EventData.fieldA", "'Event.EventData.fieldA'"),
+        ("5minutes", "'5minutes'"),
+        ("c-uri", "'c-uri'"),
+        ("fäld", "'fäld'"),
+    ],
+)
+def test_spl2_field_name_quoting(spl2_backend: SplunkSPL2Backend, field, quoted):
+    """Field names that aren't plain ASCII identifiers are enclosed in single quotes."""
+    assert (
+        spl2_backend.convert(
+            SigmaCollection.from_yaml(
+                f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    {field}: valueA
+                condition: sel
+        """
+            )
+        )
+        == [f'FROM main WHERE lower({quoted})="valuea"']
+    )
+
+
+def test_spl2_fields_output_quoting(spl2_backend: SplunkSPL2Backend):
+    rule = SigmaCollection.from_yaml(
+        """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            fields:
+                - fieldA
+                - Event.fieldB
+                - 1field
+                - field-c
+                - field*
+            detection:
+                sel:
+                    fieldA: valueA
+                condition: sel
+        """
+    )
+    assert spl2_backend.convert(rule) == [
+        "FROM main WHERE lower(fieldA)=\"valuea\" | table fieldA, 'Event.fieldB', '1field', "
+        "'field-c', 'field*'"
+    ]
