@@ -288,6 +288,9 @@ class SplunkBackend(TextQueryBackend):
     }
 
     field_equals_field_expression: ClassVar[str] = "{field2}"
+    # The fields are placed in single quotes by SplunkDeferredFieldRefExpression (field names
+    # in the where command), so they must not be quoted again.
+    field_equals_field_escaping_quoting: ClassVar[Tuple[bool, bool]] = (False, False)
     field_null_expression: ClassVar[str] = "NOT {field}=*"
 
     convert_or_as_in: ClassVar[bool] = True
