@@ -917,12 +917,38 @@ class SplunkBackend(TextQueryBackend):
 
         return f"\n[{clean_title}]" + self._generate_settings(query_settings)
 
+    @staticmethod
+    def _unique_stanza_names(queries: List[str]) -> List[str]:
+        """
+        Make the stanza names of savedsearches.conf queries unique.
+
+        The stanza name is the rule title. Splunk merges stanzas with the same name, so only
+        one of several rules with the same title would remain. A counter is appended to the
+        second and further occurrences: [Title (2)], [Title (3)], ...
+        """
+        names = set()
+        result = []
+        for query in queries:
+            if not query.startswith("\n[") or "]" not in query:
+                result.append(query)
+                continue
+            end = query.index("]")
+            name = query[2:end]
+            unique_name = name
+            counter = 2
+            while unique_name in names:
+                unique_name = f"{name} ({counter})"
+                counter += 1
+            names.add(unique_name)
+            result.append(f"\n[{unique_name}" + query[end:])
+        return result
+
     def finalize_output_savedsearches(self, queries: List[str]) -> str:
         return (
             f"\n[default]"
             + self._generate_settings(self.output_settings)
             + "\n"
-            + "\n".join(queries)
+            + "\n".join(self._unique_stanza_names(queries))
         )
 
     def convert_correlation_temporal_ordered_rule(

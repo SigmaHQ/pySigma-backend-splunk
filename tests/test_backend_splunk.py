@@ -2185,3 +2185,39 @@ def test_splunk_fieldref_special_characters(splunk_backend: SplunkBackend):
         )
         == ["*\n| where 'c-uri'='cs-host'"]
     )
+
+
+def test_splunk_savedsearches_duplicate_titles(splunk_backend: SplunkBackend):
+    """Splunk merges stanzas with the same name, so each rule gets a unique stanza."""
+    rule = """
+title: {title}
+status: test
+logsource:
+    category: test_category
+    product: test_product
+detection:
+    sel:
+        fieldA: {value}
+    condition: sel
+"""
+    rules = "---".join(
+        rule.format(title=title, value=value)
+        for title, value in [
+            ("Test", "a"),
+            ("Test", "b"),
+            ("Test (2)", "c"),
+            ("Other", "d"),
+            ("Test", "e"),
+        ]
+    )
+    output = splunk_backend.convert(SigmaCollection.from_yaml(rules), "savedsearches")
+    stanzas = [line for line in output.split("\n") if line.startswith("[")]
+    assert stanzas == [
+        "[default]",
+        "[Test]",
+        "[Test (2)]",
+        "[Test (2) (2)]",
+        "[Other]",
+        "[Test (3)]",
+    ]
+    assert '[Test (2)]\ndescription = \nsearch = fieldA="b"' in output
