@@ -142,10 +142,16 @@ class SplunkDeferredORRegularExpression(DeferredTextQueryExpression):
         False: "=",
     }
 
-    def __init__(self, state, field, arg) -> None:
-        self.add_field(field)
-        field_condition = self.get_field_condition(field)
-        field_match = self.get_field_match(field)
+    # Name of the capture group and eval field of a regular expression without field, which is
+    # matched against _raw. The names must not start with an underscore.
+    keyword_name = "keywordRegex"
+
+    def __init__(self, state, field, arg, name=None) -> None:
+        # name: the field the capture group and the eval field are named after
+        name = name or field
+        self.add_field(name)
+        field_condition = self.get_field_condition(name)
+        field_match = self.get_field_match(name)
         self.template = 'rex field={{field}} "(?<{field_match}>{{value}})"\n| eval {field_condition}=if(isnotnull({field_match}), "true", "false")'.format(
             field_match=field_match, field_condition=field_condition
         )
@@ -681,20 +687,15 @@ class SplunkBackend(TextQueryBackend):
         self,
         cond: ConditionValueExpression,
         state: "sigma.conversion.state.ConversionState",
-    ) -> SplunkDeferredRegularExpression:
+    ) -> Union[str, SplunkDeferredRegularExpression]:
         """
-        Defer a regular expression without field to a pipelined regex command on _raw.
+        Match a regular expression without field against _raw with a regex or rex command.
 
         The search command has no regular expression syntax, so the expression can't be part
-        of the main search expression.
+        of the main search expression. If it is only ANDed (or negated directly), it is
+        deferred to a pipelined regex command. Under an OR or in a negated group, rex and eval
+        commands evaluate it like a field-bound regular expression instead.
         """
-        if not self._is_pipeline_filter(cond):
-            raise SigmaFeatureNotSupportedByBackendError(
-                "ORing or negating a group with a regular expression without field is not "
-                "supported by Splunk backend: the regex command can only filter the events "
-                "found by the search, it can't be part of an OR or NOT expression",
-                source=cond.source,
-            )
         regex = self.convert_value_re(cond.value, state)
         if "\n" in regex or "\r" in regex:
             # Line breaks separate the pipeline commands of the generated query, which the
@@ -704,9 +705,23 @@ class SplunkBackend(TextQueryBackend):
                 "Splunk backend",
                 source=cond.source,
             )
-        return SplunkDeferredRegularExpression(state, "_raw", regex).postprocess(
-            None, cond
-        )
+        if not self._is_pipeline_filter(cond):
+            SplunkDeferredORRegularExpression(
+                state,
+                SplunkDeferredORRegularExpression.default_field,
+                regex,
+                name=SplunkDeferredORRegularExpression.keyword_name,
+            ).postprocess(None, cond)
+            cond_true = ConditionFieldEqualsValueExpression(
+                SplunkDeferredORRegularExpression.get_field_condition(
+                    SplunkDeferredORRegularExpression.keyword_name
+                ),
+                SigmaString("true"),
+            )
+            return super().convert_condition_field_eq_val_str(cond_true, state)
+        return SplunkDeferredRegularExpression(
+            state, SplunkDeferredRegularExpression.default_field, regex
+        ).postprocess(None, cond)
 
     def convert_condition_field_eq_field(
         self,
