@@ -4,6 +4,7 @@ from sigma.conversion.state import ConversionState
 from sigma.modifiers import SigmaRegularExpression
 from sigma.correlations import (
     SigmaCorrelationRule,
+    SigmaCorrelationTimespan,
     CorrelationConditionAND,
     CorrelationConditionOR,
 )
@@ -342,6 +343,24 @@ class SplunkBackend(TextQueryBackend):
     timespan_mapping: ClassVar[Dict[str, str]] = {
         "M": "mon",
     }
+    # Sigma timespan units not supported by the span option of bin, converted into supported
+    # units as (multiplier, unit).
+    timespan_conversion: ClassVar[Dict[str, Tuple[int, str]]] = {
+        "w": (7, "d"),
+        "y": (12, "mon"),
+    }
+
+    def convert_timespan(
+        self,
+        timespan: SigmaCorrelationTimespan,
+        output_format: Optional[str] = None,
+        method: Optional[str] = None,
+    ) -> str:
+        """bin span supports no weeks and years, so these are converted into days and months."""
+        if timespan.unit in self.timespan_conversion:
+            multiplier, unit = self.timespan_conversion[timespan.unit]
+            return f"{timespan.count * multiplier}{unit}"
+        return super().convert_timespan(timespan, output_format, method)
 
     groupby_expression: ClassVar[Dict[str, str]] = {"stats": " {fields}"}
     groupby_field_expression: ClassVar[Dict[str, str]] = {"stats": "{field}"}

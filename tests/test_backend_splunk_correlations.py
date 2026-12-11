@@ -1,3 +1,4 @@
+import pytest
 from test_backend_splunk import splunk_backend
 from sigma.collection import SigmaCollection
 
@@ -490,3 +491,52 @@ correlation:
     assert " ".join(query.split()).endswith(
         '| search (event_types="base_rule_1" event_types="base_rule_2") OR event_types="base_rule_3"'
     )
+
+
+@pytest.mark.parametrize(
+    "timespan,span",
+    [
+        ("30s", "30s"),
+        ("15m", "15m"),
+        ("2h", "2h"),
+        ("3d", "3d"),
+        ("1w", "7d"),
+        ("2w", "14d"),
+        ("2M", "2mon"),
+        ("1y", "12mon"),
+    ],
+)
+def test_correlation_timespan_units(splunk_backend, timespan, span):
+    correlation_rule = SigmaCollection.from_yaml(
+        f"""
+title: Base rule
+name: base_rule
+status: test
+logsource:
+    category: test
+detection:
+    selection:
+        fieldA: value1
+    condition: selection
+---
+title: Multiple occurrences of base event
+status: test
+correlation:
+    type: event_count
+    rules:
+        - base_rule
+    group-by:
+        - fieldC
+    timespan: {timespan}
+    condition:
+        gte: 10
+            """
+    )
+    assert splunk_backend.convert(correlation_rule) == [
+        f"""fieldA="value1"
+
+| bin _time span={span}
+| stats count as event_count by _time fieldC
+
+| search event_count >= 10"""
+    ]
