@@ -861,3 +861,80 @@ def test_spl2_regex_flags(spl2_backend: SplunkSPL2Backend):
     assert result == [
         "FROM main WHERE match(fieldA, /(?i)foo/) AND match(fieldB, /(?ms)^a.b$/)"
     ]
+
+
+def _spl2_regex_rule(regex: str) -> SigmaCollection:
+    return SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA|re: '{regex}'
+                condition: sel
+        """
+    )
+
+
+def test_spl2_regex_backslashes_not_doubled(spl2_backend: SplunkSPL2Backend):
+    """Backslashes keep their regex meaning inside the /.../ literal."""
+    assert spl2_backend.convert(_spl2_regex_rule(r"\d+\.exe\\\\x")) == [
+        r"FROM main WHERE match(fieldA, /\d+\.exe\\\\x/)"
+    ]
+
+
+def test_spl2_regex_unescaped_slash_escaped(spl2_backend: SplunkSPL2Backend):
+    assert spl2_backend.convert(_spl2_regex_rule(r"a/b")) == [
+        r"FROM main WHERE match(fieldA, /a\/b/)"
+    ]
+
+
+def test_spl2_regex_escaped_slash_kept(spl2_backend: SplunkSPL2Backend):
+    assert spl2_backend.convert(_spl2_regex_rule(r"a\/b")) == [
+        r"FROM main WHERE match(fieldA, /a\/b/)"
+    ]
+
+
+def test_spl2_regex_slash_after_escaped_backslash(spl2_backend: SplunkSPL2Backend):
+    """In a\\\\/b the backslash is escaped, the / is not."""
+    assert spl2_backend.convert(_spl2_regex_rule(r"a\\/b")) == [
+        r"FROM main WHERE match(fieldA, /a\\\/b/)"
+    ]
+
+
+def test_spl2_keyword_regex_backslashes_not_doubled(spl2_backend: SplunkSPL2Backend):
+    assert (
+        spl2_backend.convert(
+            SigmaCollection.from_yaml(
+                r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    '|re': '\d+/x'
+                condition: keywords
+        """
+            )
+        )
+        == [r"FROM main WHERE match(_raw, /\d+\/x/)"]
+    )
+
+
+def test_spl2_regex_flags_with_backslashes_and_slash(spl2_backend: SplunkSPL2Backend):
+    """Flags stay a (?...) prefix; backslashes aren't doubled and only the unescaped / is escaped."""
+    assert (
+        _convert(
+            spl2_backend,
+            r"""
+                sel:
+                    fieldA|re|i: '\d+/x\/y'
+                condition: sel""",
+        )
+        == [r"FROM main WHERE match(fieldA, /(?i)\d+\/x\/y/)"]
+    )

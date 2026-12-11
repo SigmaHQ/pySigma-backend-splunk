@@ -10,9 +10,11 @@ from sigma.conditions import (
     ConditionValueExpression,
 )
 from sigma.rule import SigmaRule
+from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
 from sigma.types import (
     SigmaCasedString,
     SigmaCompareExpression,
+    SigmaRegularExpression,
     SigmaString,
 )
 import sigma
@@ -66,7 +68,11 @@ class SplunkSPL2Backend(TextQueryBackend):
     # Regular expressions are case-sensitive as in Sigma. Flags (i, m, s) are prepended as (?ims).
     re_expression: ClassVar[str] = "match({field}, /{regex}/)"
     re_escape_char: ClassVar[str] = "\\"
-    re_escape: ClassVar[Tuple[str]] = ("/",)
+    # The regular expression is placed in a /.../ literal as it is: backslashes keep their
+    # meaning in the regular expression and are not doubled. Only a / that isn't already
+    # escaped ends the literal and is escaped (see convert_value_re).
+    re_escape: ClassVar[Tuple[str]] = ()
+    re_escape_escape_char: ClassVar[bool] = False
     re_flag_prefix: ClassVar[bool] = True
 
     cidr_expression: ClassVar[str] = 'cidrmatch("{value}", {field})'
@@ -211,6 +217,35 @@ class SplunkSPL2Backend(TextQueryBackend):
                 self.convert_value_str(arg.value.lower(), state) for arg in cond.args
             ),
         )
+
+    def convert_value_re(
+        self, r: SigmaRegularExpression, state: ConversionState
+    ) -> Union[str, DeferredQueryExpression]:
+        """
+        Escape every / that isn't escaped yet, so it doesn't end the /.../ literal.
+
+        A / that is already escaped (an odd number of backslashes in front of it) stays as it
+        is. Escaping it again would turn the escaping backslash into a literal one and end the
+        literal at the /.
+        """
+        regex = super().convert_value_re(r, state)
+        result = []
+        escaped = False
+        for c in regex:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == "/":
+                result.append("\\")
+            result.append(c)
+        if escaped:
+            # A trailing backslash would escape the closing / of the literal.
+            raise SigmaFeatureNotSupportedByBackendError(
+                "Regular expressions ending with a single backslash are not supported by "
+                "Splunk SPL2 backend"
+            )
+        return "".join(result)
 
     def escape_and_quote_field(self, field_name: str) -> str:
         """Field names are quoted but not escaped: reject names that could break out of the quotes."""
