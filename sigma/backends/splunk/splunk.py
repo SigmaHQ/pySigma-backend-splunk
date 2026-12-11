@@ -148,8 +148,18 @@ class SplunkDeferredORRegularExpression(DeferredTextQueryExpression):
 
     @staticmethod
     def clean_field(field):
-        # splunk does not allow dots in regex group, so we need to clean variables
-        return re.sub(".*\\.", "", field)
+        """
+        Derive the base of the rex group and eval field names from a field name.
+
+        The name becomes a PCRE named group (?<name>...), which must start with an ASCII
+        letter or underscore and contain only ASCII letters, digits and underscores, and an
+        eval field name, where a - would be a subtraction. Everything up to the last dot is
+        removed, other characters are replaced by _ and a leading digit is prefixed with _.
+        """
+        name = re.sub(r"[^A-Za-z0-9_]", "_", re.sub(r".*\.", "", field))
+        if not name or name[0].isdigit():
+            name = "_" + name
+        return name
 
     @classmethod
     def add_field(cls, field):
