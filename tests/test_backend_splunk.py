@@ -1682,7 +1682,8 @@ def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
     [
         pytest.param(r"\*foo", id="leading_literal_wildcard"),
         pytest.param(r"f*oo\*bar", id="wildcard_before_literal_wildcard"),
-        pytest.param(r"f?oo\*bar", id="single_wildcard_before_literal_wildcard"),
+        pytest.param(r"?foo", id="leading_single_wildcard"),
+        pytest.param(r"f*o?o", id="wildcard_before_single_wildcard"),
     ],
 )
 def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, value):
@@ -2057,3 +2058,108 @@ def test_splunk_or_regex_group_names_valid(splunk_backend: SplunkBackend, field,
         f'\n| eval {name}Condition=if(isnotnull({name}Match), "true", "false")'
         f'\n| search {name}Condition="true" OR fieldB="bar"'
     ]
+
+
+def test_splunk_single_wildcard_as_regex(splunk_backend: SplunkBackend):
+    """The search command has no single character wildcard: ? is matched with a regex."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo?bar'
+                    fieldB|contains: 'x?y'
+                    fieldC: valueC
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo.bar$"\n| regex fieldB="(?i)^.*x.y.*$"'
+    ]
+
+
+def test_splunk_single_wildcard_escaped_kept(splunk_backend: SplunkBackend):
+    """An escaped ? is a literal question mark and stays in the search expression."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo\?bar'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['fieldA="foo?bar"']
+
+
+def test_splunk_single_wildcard_in_or(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                    fieldA:
+                        - 'foo?bar'
+                        - valueA
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo.bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
+    ]
+
+
+def test_splunk_single_wildcard_negated(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                filter:
+                    fieldA: 'foo?bar'
+                condition: sel and not filter
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| regex fieldA!="(?i)^foo.bar$"'
+    ]
+
+
+def test_splunk_single_wildcard_keyword(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    - 'foo?bar'
+                condition: keywords
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo.bar"']
