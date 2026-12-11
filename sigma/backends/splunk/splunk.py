@@ -770,6 +770,32 @@ class SplunkBackend(TextQueryBackend):
                 token += c
         return False
 
+    def _independent_prefix(
+        self, search_query: str, deferred_condition_fields: Set[str]
+    ) -> Tuple[List[str], int]:
+        """
+        Return the leading field=value terms of a search expression that don't refer to a
+        condition field created by the rex/eval commands of deferred OR-ed regular
+        expressions, and the position in the search expression after them.
+
+        These terms can be evaluated before the rex/eval commands. Moving a term in front of
+        them makes it a conjunct of the whole search. That is only equivalent if the search
+        expression is a top-level conjunction: if it contains an OR outside of parentheses,
+        no terms are returned.
+        """
+        if self._has_top_level_or(search_query):
+            return [], 0
+        prefix_parts = []
+        pos = 0
+        while pos < len(search_query):
+            m = self._field_eq_val_re.match(search_query, pos)
+            if m and m.group(1) not in deferred_condition_fields:
+                prefix_parts.append(m.group().strip())
+                pos = m.end()
+            else:
+                break
+        return prefix_parts, pos
+
     def finalize_query_default(
         self,
         rule: Union[SigmaRule, SigmaCorrelationRule],
@@ -789,23 +815,11 @@ class SplunkBackend(TextQueryBackend):
         if deferred_condition_fields and parts is not None and parts[0]:
             deferred_part, search_query, deferred_suffix = parts
 
-            prefix_parts = []
-            pos = 0
-            while pos < len(search_query):
-                m = self._field_eq_val_re.match(search_query, pos)
-                if m and m.group(1) not in deferred_condition_fields:
-                    prefix_parts.append(m.group().strip())
-                    pos = m.end()
-                else:
-                    break
-
+            prefix_parts, pos = self._independent_prefix(
+                search_query, deferred_condition_fields
+            )
             remaining_query = search_query[pos:] + deferred_suffix
-            # Hoisting a term in front of the pipeline makes it a conjunct of the
-            # whole search. That is only equivalent if the search expression is a
-            # top-level conjunction; if it contains an OR outside of parentheses,
-            # hoisting would move a term out of a disjunction branch, so the full
-            # expression stays intact in the trailing | search stage.
-            if prefix_parts and not self._has_top_level_or(search_query):
+            if prefix_parts:
                 prefix = " ".join(prefix_parts)
                 # the hoisted terms replace the match-all search expression
                 deferred_part = deferred_part.removeprefix(self.deferred_only_query)
@@ -1009,20 +1023,30 @@ class SplunkBackend(TextQueryBackend):
             raise SigmaFeatureNotSupportedByBackendError(
                 "Data model query can't be built from a query changed after conversion"
             )
-        or_prefix, where_query, deferred_part = parts
+        or_prefix, search_query, deferred_part = parts
+        where_query = search_query
         if or_prefix:
             # rex/eval commands of OR-ed regular expressions, then the main search again.
             # The events are provided by tstats instead of the match-all search expression.
             or_prefix = or_prefix.removeprefix(self.deferred_only_query)
             deferred_part = (
-                or_prefix + deferred_part + self._search_marker + where_query
+                or_prefix + deferred_part + self._search_marker + search_query
             )
+            # The condition fields are only created by the eval commands after tstats, so
+            # the tstats WHERE clause can only contain the terms that don't refer to them.
+            # Without such terms, tstats returns all events of the data set.
+            prefix_parts, _ = self._independent_prefix(
+                search_query,
+                state.processing_state.get("deferred_or_condition_fields", set()),
+            )
+            where_query = " ".join(prefix_parts)
+        where_clause = f" where {where_query}" if where_query else ""
 
         summariesonly = self._data_model_summariesonly(state)
         aggregation = self._data_model_aggregation(state)
         time_prefix, span_suffix = self._data_model_span(state)
 
-        return f"""| tstats summariesonly={summariesonly} allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime{aggregation} from datamodel={data_model_set} where {where_query} by {time_prefix}{fields}{span_suffix}{deferred_part}
+        return f"""| tstats summariesonly={summariesonly} allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime{aggregation} from datamodel={data_model_set}{where_clause} by {time_prefix}{fields}{span_suffix}{deferred_part}
 | `drop_dm_object_name({data_set})`
 | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime)
 | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime)

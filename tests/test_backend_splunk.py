@@ -1249,7 +1249,7 @@ detection:
     result = splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
     assert result == [
         """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where
-Processes.parent_process_path="*explorer.exe" (Processes.process="*test_value*" OR processCondition="true") by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
+Processes.parent_process_path="*explorer.exe" by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
 Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id Processes.process_guid Processes.process_id Processes.user
 | rex field=Processes.process "(?<processMatch>foo.*bar)"
 | eval processCondition=if(isnotnull(processMatch), "true", "false")
@@ -1872,9 +1872,55 @@ def test_splunk_data_model_or_regex_with_search_command_text():
     main = 'Processes.parent_process_path="*explorer.exe" (Processes.process="*y | search b=2 | *" OR processCondition="true")'
     assert splunk_backend.convert(rule, "data_model") == [
         DATA_MODEL_PREFIX
-        + main
+        + 'Processes.parent_process_path="*explorer.exe"'
         + DATA_MODEL_BY
         + ' | rex field=Processes.process "(?<processMatch>x | search a=1)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+DATA_MODEL_PREFIX_NO_WHERE = DATA_MODEL_PREFIX.removesuffix(" where ")
+
+
+def test_splunk_data_model_or_regex_without_independent_terms():
+    # The condition field is created by eval after tstats: it can't be in the WHERE clause.
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        """    sel:
+        - CommandLine|contains: test_value
+        - CommandLine|re: foo.*bar
+    condition: sel"""
+    )
+    main = 'Processes.process="*test_value*" OR processCondition="true"'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX_NO_WHERE
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>foo.*bar)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_or_regex_top_level_or():
+    # A term of a top-level OR can't be moved into the WHERE clause as a conjunct.
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        """    sel_img:
+        ParentImage|endswith: explorer.exe
+    sel_cmd:
+        CommandLine|re: foo.*bar
+    condition: 1 of sel_*"""
+    )
+    main = 'Processes.parent_process_path="*explorer.exe" OR processCondition="true"'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX_NO_WHERE
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>foo.*bar)"'
         + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
         + " | search "
         + main
