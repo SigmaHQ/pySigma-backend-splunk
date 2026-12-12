@@ -210,7 +210,6 @@ def test_splunk_registry_delete_dm():
                 sel:
                     Computer: test
                     Details: test
-                    EventType: test
                     Image: test
                     ProcessGuid: test
                     ProcessId: test
@@ -220,7 +219,7 @@ def test_splunk_registry_delete_dm():
             )
         )
         == [
-            f"""Registry.dest=\"test\" Registry.registry_value_data=\"test\" Registry.action=\"test\"
+            f"""Registry.action=\"deleted\" Registry.dest=\"test\" Registry.registry_value_data=\"test\"
 Registry.process_path=\"test\" Registry.process_guid=\"test\" Registry.process_id=\"test\"
 Registry.registry_key_name=\"test\"""".replace(
                 "\n", " "
