@@ -2447,3 +2447,30 @@ def test_splunk_data_model_tstats_span_month_units(span):
 
 def test_splunk_data_model_tstats_span_misspelled_month():
     assert not SplunkBackend._data_model_span_re.match("1mont")
+
+
+def test_splunk_or_regex_numbering_after_failed_rule():
+    """A rule that fails to convert must not change the query of the next rule."""
+    rule = """
+title: Test
+status: test
+logsource:
+    category: test_category
+    product: test_product
+detection:
+    sel_re:
+        fieldA|re: foo.*
+    sel_other:
+        {other}
+    condition: sel_re or sel_other
+"""
+    failing = rule.format(other="fieldB|fieldref: fieldC")
+    valid = rule.format(other="fieldB: bar")
+    expected = SplunkBackend().convert(SigmaCollection.from_yaml(valid))
+
+    backend = SplunkBackend(collect_errors=True)
+    result = backend.convert(SigmaCollection.from_yaml(failing + "---" + valid))
+
+    assert len(backend.errors) == 1
+    assert result == expected
+    assert "fieldAMatch2" not in result[0]
