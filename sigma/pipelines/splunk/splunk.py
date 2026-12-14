@@ -63,6 +63,18 @@ splunk_windows_file_event_cim_mapping = {
     "TargetFilename": "Filesystem.file_path",
 }
 
+splunk_network_connection_cim_mapping = {
+    "DestinationHostname": "All_Traffic.dest",
+    "DestinationIp": "All_Traffic.dest_ip",
+    "DestinationPort": "All_Traffic.dest_port",
+    "DestinationPortName": "All_Traffic.app",
+    "Protocol": "All_Traffic.transport",
+    "SourceHostname": "All_Traffic.src",
+    "SourceIp": "All_Traffic.src_ip",
+    "SourcePort": "All_Traffic.src_port",
+    "User": "All_Traffic.user",
+}
+
 splunk_web_proxy_cim_mapping = {
     "c-uri": "Web.url",
     "c-uri-query": "Web.uri_query",
@@ -292,6 +304,48 @@ def splunk_cim_data_model():
                 ],
             ),
             ProcessingItem(
+                identifier="splunk_dm_mapping_network_connection_unsupported_fields",
+                transformation=DetectionItemFailureTransformation(
+                    "The Splunk Data Model Sigma backend supports only the following fields for network_connection log source: "
+                    + ",".join(splunk_network_connection_cim_mapping.keys())
+                ),
+                rule_conditions=[
+                    LogsourceCondition(category="network_connection"),
+                ],
+                field_name_conditions=[
+                    ExcludeFieldCondition(
+                        fields=splunk_network_connection_cim_mapping.keys()
+                    )
+                ],
+            ),
+            ProcessingItem(
+                identifier="splunk_dm_mapping_network_connection",
+                transformation=FieldMappingTransformation(
+                    splunk_network_connection_cim_mapping
+                ),
+                rule_conditions=[
+                    LogsourceCondition(category="network_connection"),
+                ],
+            ),
+            ProcessingItem(
+                identifier="splunk_dm_fields_network_connection",
+                transformation=SetStateTransformation(
+                    "fields", splunk_network_connection_cim_mapping.values()
+                ),
+                rule_conditions=[
+                    LogsourceCondition(category="network_connection"),
+                ],
+            ),
+            ProcessingItem(
+                identifier="splunk_dm_mapping_network_connection_data_model_set",
+                transformation=SetStateTransformation(
+                    "data_model_set", "Network_Traffic.All_Traffic"
+                ),
+                rule_conditions=[
+                    LogsourceCondition(category="network_connection"),
+                ],
+            ),
+            ProcessingItem(
                 identifier="splunk_dm_mapping_web_proxy_unsupported_fields",
                 transformation=DetectionItemFailureTransformation(
                     "The Splunk Data Model Sigma backend supports only the following fields for web proxy log source: "
@@ -381,6 +435,9 @@ def splunk_cim_data_model():
                     ),
                     RuleProcessingItemAppliedCondition(
                         "splunk_dm_mapping_sysmon_file_event"
+                    ),
+                    RuleProcessingItemAppliedCondition(
+                        "splunk_dm_mapping_network_connection"
                     ),
                     RuleProcessingItemAppliedCondition("splunk_dm_mapping_web_proxy"),
                     RuleProcessingItemAppliedCondition("splunk_dm_mapping_dns"),
