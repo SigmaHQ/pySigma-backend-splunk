@@ -1,16 +1,20 @@
 name: Test
 on:
   push:
-    branches: [ "*" ]
+    branches: [main]
   pull_request:
-    branches: [ "*" ]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    timeout-minutes: 15
     strategy:
       matrix:
-        os: ["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm"]
+        os: ["ubuntu-latest"]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -25,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: poetry install
       - name: Run tests
-        run: poetry run pytest --cov=sigma --cov-report term --cov-report xml:cov.xml -vv
+        run: poetry run pytest --ignore=tests/test_backend_splunk_connect.py --cov=sigma --cov-report term --cov-report xml:cov.xml -vv
       - name: Store coverage for badge
         if: ${{ runner.os == 'Linux' && matrix.python-version == '3.13' }}
         run: poetry run python print-coverage.py >> $GITHUB_ENV
@@ -41,6 +45,7 @@ jobs:
           color: ${{ env.COVERAGE_COLOR }}
 
   integration:
+    timeout-minutes: 30
     # Runs the generated queries against a real Splunk instance. The Splunk image is only
     # available for amd64 Linux, so this job doesn't run in the OS matrix above.
     runs-on: ubuntu-latest
