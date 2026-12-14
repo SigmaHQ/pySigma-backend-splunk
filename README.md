@@ -44,6 +44,44 @@ representation in the Sigma standard:
 * `tstats_aggregation`: a raw aggregation string appended verbatim after `count` (advanced
   use). When set, it takes precedence over `tstats_aggregations`.
 
+## Correlation methods
+
+Correlation rules (`event_count`, `value_count`, `temporal`) can be converted with two
+methods, selected with the `correlation_method` argument of `convert()` (sigma-cli:
+`--correlation-method`):
+
+* `stats` (default): `| bin _time span=<timespan> | stats ... by _time ...`. The timespan is a
+  fixed bucket, so events that belong together but fall into two adjacent buckets (e.g. at
+  10:04:59 and 10:05:01 with `timespan: 5m`) are not correlated.
+* `streamstats`: `| sort 0 _time | streamstats time_window=<timespan> ...`. This is the sliding
+  window of the Sigma correlation specification: every event is annotated with the aggregate of
+  the events of its group in the preceding timespan, and every event whose window matches the
+  condition is returned. It needs a time-ordered result set (hence the `sort`) and is subject to
+  the `max_stream_window` limit in `limits.conf`. Lower-bound conditions (`gt`, `gte`) and
+  positive rule references are evaluated exactly; upper-bound conditions and negated rule
+  references in extended temporal conditions are evaluated on the window that ends at each
+  event.
+
+## Integration tests
+
+`tests/test_backend_splunk_connect.py` converts Sigma rules and runs the resulting queries
+against a real Splunk instance to verify that they are accepted by Splunk and match the
+expected events. These tests are skipped if no Splunk instance is reachable. A local instance
+can be started with Docker (amd64 only):
+
+```
+docker compose up -d --wait
+poetry run pytest tests/test_backend_splunk_connect.py
+```
+
+The tests can be pointed to another instance with the environment variables `SPLUNK_URL`
+(default: `https://localhost:8089`), `SPLUNK_USERNAME` (default: `admin`) and
+`SPLUNK_PASSWORD` (default: `sigmahq-test`). They create the index `sigma_test`, the
+sourcetype `sigma_json` and the user and role `sigma_test_runner`, which can only search this
+index. Events of previous test runs in this index are deleted. The tests should only be run
+against test instances. Set `SPLUNK_INTEGRATION_REQUIRED=1` to let the tests fail instead of being skipped
+if Splunk is not reachable.
+
 This backend is currently maintained by:
 
 * [Thomas Patzke](https://github.com/thomaspatzke/)

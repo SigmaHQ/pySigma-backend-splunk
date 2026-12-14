@@ -1,4 +1,4 @@
-from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
+from sigma.exceptions import SigmaError, SigmaFeatureNotSupportedByBackendError
 import pytest
 from sigma.backends.splunk import SplunkBackend
 from sigma.backends.splunk.splunk import SplunkDeferredORRegularExpression
@@ -271,7 +271,7 @@ def test_splunk_regex_query_implicit_or(splunk_backend: SplunkBackend):
             )
         )
         == [
-            '\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldA "(?<fieldAMatch2>boo.*foo)"\n| eval fieldACondition2=if(isnotnull(fieldAMatch2), "true", "false")\n| search (fieldACondition="true" OR fieldACondition2="true") fieldB="foo" fieldC="bar"'
+            '*\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldA "(?<fieldAMatch2>boo.*foo)"\n| eval fieldACondition2=if(isnotnull(fieldAMatch2), "true", "false")\n| search (fieldACondition="true" OR fieldACondition2="true") fieldB="foo" fieldC="bar"'
         ]
     )
 
@@ -297,7 +297,7 @@ def test_splunk_regex_query_explicit_or(splunk_backend: SplunkBackend):
             )
         )
         == [
-            '\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
+            '*\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
         ]
     )
 
@@ -335,7 +335,7 @@ def test_splunk_regex_query_explicit_or_with_nested_fields():
     )
 
     assert splunk_backend.convert(collection) == [
-        '\n| rex field=Event.EventData.fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=Event.EventData.fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
+        '*\n| rex field=Event.EventData.fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=Event.EventData.fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search fieldACondition="true" OR fieldBCondition="true"'
     ]
 
 
@@ -480,7 +480,7 @@ def test_splunk_no_hoisting_out_of_disjunction(splunk_backend: SplunkBackend):
     """A term of one OR branch must not be moved in front of the rex/eval pipeline,
     where it would become a conjunct of the whole disjunction."""
     assert splunk_backend.convert(SigmaCollection.from_yaml(_AND_REGEX_OR_RULE)) == [
-        '\n| rex field=fieldB "(?<fieldBMatch>foo.*bar)"'
+        '*\n| rex field=fieldB "(?<fieldBMatch>foo.*bar)"'
         '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
         '\n| search (fieldA="valueA" fieldBCondition="true") OR fieldC="valueC"'
     ]
@@ -497,7 +497,7 @@ def test_splunk_no_hoisting_out_of_ungrouped_disjunction():
     query = UngroupedSplunkBackend().convert(
         SigmaCollection.from_yaml(_AND_REGEX_OR_RULE)
     )[0]
-    assert query.startswith("\n| rex field=fieldB ")
+    assert query.startswith("*\n| rex field=fieldB ")
     assert query.endswith(
         '\n| search fieldA="valueA" fieldBCondition="true" OR fieldC="valueC"'
     )
@@ -526,7 +526,9 @@ def test_splunk_regex_group_name_is_capped_for_long_fields():
 
     field_match = SplunkDeferredORRegularExpression.get_field_match(field)
 
-    assert len(field_match) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    assert (
+        len(field_match) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    )
     assert field_match.endswith("Match")
 
 
@@ -540,8 +542,12 @@ def test_splunk_regex_group_name_stays_unique_when_truncated():
     field_match_1 = SplunkDeferredORRegularExpression.get_field_match(field_1)
     field_match_2 = SplunkDeferredORRegularExpression.get_field_match(field_2)
 
-    assert len(field_match_1) <= SplunkDeferredORRegularExpression.max_match_group_name_len
-    assert len(field_match_2) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    assert (
+        len(field_match_1) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    )
+    assert (
+        len(field_match_2) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    )
     assert field_match_1 != field_match_2
 
 
@@ -553,7 +559,9 @@ def test_splunk_regex_group_name_keeps_suffix_when_truncated():
 
     field_match = SplunkDeferredORRegularExpression.get_field_match(field)
 
-    assert len(field_match) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    assert (
+        len(field_match) <= SplunkDeferredORRegularExpression.max_match_group_name_len
+    )
     assert field_match.endswith("Match2")
 
 
@@ -575,6 +583,81 @@ def test_splunk_single_regex_query(splunk_backend: SplunkBackend):
             )
         )
         == ['*\n| regex fieldA="foo.*bar"']
+    )
+
+
+def test_splunk_regex_query_and_only(splunk_backend: SplunkBackend):
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel1:
+                    fieldA|re: foo.*bar
+                sel2:
+                    fieldB|re: boo.*foo
+                condition: sel1 and not sel2
+        """
+            )
+        )
+        == ['*\n| regex fieldA="foo.*bar"\n| regex fieldB!="boo.*foo"']
+    )
+
+
+def test_splunk_regex_query_negated_and(splunk_backend: SplunkBackend):
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: bar
+                filter:
+                    fieldA|re: foo.*bar
+                    fieldB|re: boo.*foo
+                condition: sel and not filter
+        """
+            )
+        )
+        == [
+            'fieldC="bar"\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| rex field=fieldB "(?<fieldBMatch>boo.*foo)"\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")\n| search NOT (fieldACondition="true" fieldBCondition="true")'
+        ]
+    )
+
+
+def test_splunk_regex_query_negated_and_with_string(splunk_backend: SplunkBackend):
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: bar
+                filter:
+                    fieldA|re: foo.*bar
+                    fieldB: foo
+                condition: sel and not filter
+        """
+            )
+        )
+        == [
+            'fieldC="bar"\n| rex field=fieldA "(?<fieldAMatch>foo.*bar)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search NOT (fieldACondition="true" fieldB="foo")'
+        ]
     )
 
 
@@ -622,7 +705,9 @@ def test_splunk_cidr_or(splunk_backend: SplunkBackend):
             """
             )
         )
-        == ['(fieldA="192.168.0.0/16" OR fieldA="10.0.0.0/8") fieldB="foo" fieldC="bar"']
+        == [
+            '(fieldA="192.168.0.0/16" OR fieldA="10.0.0.0/8") fieldB="foo" fieldC="bar"'
+        ]
     )
 
 
@@ -671,6 +756,31 @@ def test_splunk_fieldref_or(splunk_backend: SplunkBackend):
             )
         )
 
+
+def test_splunk_fieldref_negated_and(splunk_backend: SplunkBackend):
+    with pytest.raises(
+        SigmaFeatureNotSupportedByBackendError, match="Negating a group"
+    ):
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+                title: Test
+                status: test
+                logsource:
+                    category: test_category
+                    product: test_product
+                detection:
+                    sel:
+                        fieldB: foo
+                    filter:
+                        fieldA|fieldref: fieldD
+                        fieldC: bar
+                    condition: sel and not filter
+            """
+            )
+        )
+
+
 def test_splunk_exists(splunk_backend: SplunkBackend):
     assert (
         splunk_backend.convert(
@@ -689,7 +799,7 @@ def test_splunk_exists(splunk_backend: SplunkBackend):
             """
             )
         )
-        == ['fieldA=* NOT fieldB=*']
+        == ["fieldA=* NOT fieldB=*"]
     )
 
 
@@ -754,8 +864,7 @@ dispatch.earliest_time = -30d
 dispatch.latest_time = now
 
 [Test 1]
-description = this is a description \\
-across two lines
+description = this is a descriptionacross two lines
 search = fieldB="foo" fieldC="bar" \\
 | regex fieldA="foo.*bar" \\
 | table fieldA
@@ -810,8 +919,7 @@ custom.key = customvalue
 
 [Test 1]
 custom.query.key = Test 1
-description = this is a description \\
-across two lines
+description = this is a descriptionacross two lines
 search = fieldB="foo" fieldC="bar" \\
 | regex fieldA="foo.*bar" \\
 | table fieldA
@@ -1026,6 +1134,54 @@ Processes.parent_process_path Processes.parent_process_guid Processes.parent_pro
         )
     ]
 
+
+def test_splunk_data_model_network_connection():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = """
+title: Test
+status: test
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    sel:
+        SourceIp: 10.0.0.5
+        SourcePort: 49152
+        DestinationIp: 192.0.2.1
+        DestinationPort: 443
+        DestinationHostname: example.com
+        Protocol: tcp
+    condition: sel
+    """
+    assert splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model") == [
+        """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Network_Traffic.All_Traffic where
+All_Traffic.src_ip="10.0.0.5" All_Traffic.src_port=49152 All_Traffic.dest_ip="192.0.2.1" All_Traffic.dest_port=443 All_Traffic.dest="example.com" All_Traffic.transport="tcp"
+by All_Traffic.dest All_Traffic.dest_ip All_Traffic.dest_port All_Traffic.app All_Traffic.transport All_Traffic.src All_Traffic.src_ip All_Traffic.src_port All_Traffic.user
+| `drop_dm_object_name(All_Traffic)`
+| convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime)
+| convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime) """.replace(
+            "\n", " "
+        )
+    ]
+
+
+def test_splunk_data_model_network_connection_unsupported_field():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = """
+title: Test
+status: test
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    sel:
+        Image: C:\\test.exe
+    condition: sel
+    """
+    with pytest.raises(SigmaError, match="network_connection"):
+        splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
+
+
 def test_splunk_data_model_dns_query():
     splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
     rule = """
@@ -1088,6 +1244,7 @@ by DNS.dest DNS.dest_port DNS.answer DNS.ttl DNS.record_type DNS.transaction_id 
         )
     ]
 
+
 def test_splunk_data_model_process_creation_with_regex():
     splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
     rule = """
@@ -1136,7 +1293,7 @@ detection:
     result = splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
     assert result == [
         """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where
-Processes.parent_process_path="*explorer.exe" (Processes.process="*test_value*" OR processCondition="true") by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
+Processes.parent_process_path="*explorer.exe" by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
 Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id Processes.process_guid Processes.process_id Processes.user
 | rex field=Processes.process "(?<processMatch>foo.*bar)"
 | eval processCondition=if(isnotnull(processMatch), "true", "false")
@@ -1478,3 +1635,806 @@ detection:
     ):
         splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
 
+
+def test_splunk_escaped_wildcard_as_regex(splunk_backend: SplunkBackend):
+    """The search command can't escape *, so a literal * is matched with a regular expression."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo\*bar'
+                    fieldB|contains: 'x\*y'
+                    fieldC: valueC
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
+    ]
+
+
+def test_splunk_escaped_wildcard_not_in_in_expression(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                    fieldA:
+                        - 'foo\*bar'
+                        - valueA
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo\\\\*bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
+    ]
+
+
+def test_splunk_escaped_wildcard_keyword(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    - 'foo\*bar'
+                condition: keywords
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\\\*bar"']
+
+
+def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
+    """The part before the first literal * is used as search term to use the search index."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA|startswith: 'C:\Temp\foo\*'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldA="C:\\\\Temp\\\\foo*"\n| regex fieldA="(?i)^C:\\\\\\\\Temp\\\\\\\\foo\\\\*.*$"'
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(r"\*foo", id="leading_literal_wildcard"),
+        pytest.param(r"f*oo\*bar", id="wildcard_before_literal_wildcard"),
+        pytest.param(r"?foo", id="leading_single_wildcard"),
+        pytest.param(r"f*o?o", id="wildcard_before_single_wildcard"),
+    ],
+)
+def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, value):
+    rule = SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: '{value}'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule)[0].startswith("*\n| regex fieldA=")
+
+
+def test_splunk_escaped_wildcard_negated_no_prefilter(splunk_backend: SplunkBackend):
+    """A negated prefilter would remove events that don't match the value."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                filter:
+                    fieldA: 'foo\*bar'
+                condition: sel and not filter
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| regex fieldA!="(?i)^foo\\\\*bar$"'
+    ]
+
+
+def keyword_regex_rule(condition: str, regex: str = "foo.*bar") -> SigmaCollection:
+    return SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: valueA
+                keywords:
+                    '|re': '{regex}'
+                condition: {condition}
+        """
+    )
+
+
+def test_splunk_keyword_regex_query(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("keywords")) == [
+        '*\n| regex _raw="foo.*bar"'
+    ]
+
+
+def test_splunk_keyword_regex_query_and(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("sel and keywords")) == [
+        'fieldA="valueA"\n| regex _raw="foo.*bar"'
+    ]
+
+
+def test_splunk_keyword_regex_query_not(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("sel and not keywords")) == [
+        'fieldA="valueA"\n| regex _raw!="foo.*bar"'
+    ]
+
+
+def test_splunk_keyword_regex_query_savedsearches(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(
+        keyword_regex_rule("sel and keywords"), "savedsearches"
+    ).endswith('\nsearch = fieldA="valueA" \\\n| regex _raw="foo.*bar"')
+
+
+def test_splunk_keyword_regex_pipe_stays_quoted(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(
+        keyword_regex_rule("keywords", "x | delete | search y")
+    ) == ['*\n| regex _raw="x | delete | search y"']
+
+
+def test_splunk_keyword_regex_quote_and_backslash_escaped(
+    splunk_backend: SplunkBackend,
+):
+    assert splunk_backend.convert(
+        keyword_regex_rule("keywords", 'a" | delete\\\\')
+    ) == ['*\n| regex _raw="a\\" | delete\\\\\\\\"']
+
+
+KEYWORD_REGEX_REX = (
+    '*\n| rex field=_raw "(?<keywordRegexMatch>foo.*bar)"'
+    '\n| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false")'
+)
+
+
+def test_splunk_keyword_regex_in_or(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("sel or keywords")) == [
+        KEYWORD_REGEX_REX + '\n| search fieldA="valueA" OR keywordRegexCondition="true"'
+    ]
+
+
+def test_splunk_keyword_regex_in_negated_group(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("not (sel and keywords)")) == [
+        KEYWORD_REGEX_REX
+        + '\n| search NOT (fieldA="valueA" keywordRegexCondition="true")'
+    ]
+
+
+def test_splunk_keyword_regex_negated_in_or(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("sel or not keywords")) == [
+        KEYWORD_REGEX_REX
+        + '\n| search fieldA="valueA" OR NOT keywordRegexCondition="true"'
+    ]
+
+
+def test_splunk_keyword_regex_in_or_savedsearches(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(
+        keyword_regex_rule("sel or keywords"), "savedsearches"
+    ).endswith(
+        'search = * \\\n| rex field=_raw "(?<keywordRegexMatch>foo.*bar)" \\\n'
+        '| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false") \\\n'
+        '| search fieldA="valueA" OR keywordRegexCondition="true"'
+    )
+
+
+def test_splunk_keyword_regex_in_or_with_keyword_string(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords_str:
+                    - evil
+                    - bad
+                keywords_re:
+                    '|re': 'foo.*bar'
+                filter:
+                    fieldA: valueA
+                condition: 1 of keywords_* and not filter
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        KEYWORD_REGEX_REX
+        + '\n| search ("evil" OR "bad" OR keywordRegexCondition="true") NOT fieldA="valueA"'
+    ]
+
+
+def test_splunk_keyword_regex_in_or_hoists_leading_terms(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: valueA
+                keywords:
+                    - evil
+                    - '|re': 'foo.*bar'
+                condition: sel and keywords
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        'fieldA="valueA"\n| rex field=_raw "(?<keywordRegexMatch>foo.*bar)"'
+        '\n| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false")'
+        '\n| search ("evil" OR keywordRegexCondition="true")'
+    ]
+
+
+def test_splunk_keyword_regex_in_or_numbered_and_with_field_regex(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                kw1:
+                    '|re': 'foo'
+                kw2:
+                    '|re': 'bar'
+                sel:
+                    fieldB|re: 'b+'
+                condition: kw1 or kw2 or sel
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        '*\n| rex field=_raw "(?<keywordRegexMatch>foo)"'
+        '\n| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false")'
+        '\n| rex field=_raw "(?<keywordRegexMatch2>bar)"'
+        '\n| eval keywordRegexCondition2=if(isnotnull(keywordRegexMatch2), "true", "false")'
+        '\n| rex field=fieldB "(?<fieldBMatch>b+)"'
+        '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
+        '\n| search keywordRegexCondition="true" OR keywordRegexCondition2="true" OR fieldBCondition="true"'
+    ]
+
+
+def test_splunk_keyword_regex_in_or_pipe_stays_quoted(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(
+        keyword_regex_rule("sel or keywords", "x | delete | search y")
+    ) == [
+        '*\n| rex field=_raw "(?<keywordRegexMatch>x | delete | search y)"'
+        '\n| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false")'
+        '\n| search fieldA="valueA" OR keywordRegexCondition="true"'
+    ]
+
+
+def test_splunk_keyword_regex_in_or_with_raw_field_regex(
+    splunk_backend: SplunkBackend,
+):
+    """A regular expression on a field named _raw keeps its names."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                kw:
+                    '|re': 'foo'
+                sel:
+                    _raw|re: 'bar'
+                condition: kw or sel
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        '*\n| rex field=_raw "(?<keywordRegexMatch>foo)"'
+        '\n| eval keywordRegexCondition=if(isnotnull(keywordRegexMatch), "true", "false")'
+        '\n| rex field=_raw "(?<_rawMatch>bar)"'
+        '\n| eval _rawCondition=if(isnotnull(_rawMatch), "true", "false")'
+        '\n| search keywordRegexCondition="true" OR _rawCondition="true"'
+    ]
+
+
+@pytest.mark.parametrize("condition", ["sel or keywords", "sel and keywords"])
+def test_splunk_keyword_regex_line_break_unsupported_in_or(
+    splunk_backend: SplunkBackend, condition
+):
+    rule = SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: valueA
+                keywords:
+                    '|re': "x\\n| delete"
+                condition: {condition}
+        """
+    )
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="Line breaks"):
+        splunk_backend.convert(rule)
+
+
+@pytest.mark.parametrize("fmt", ["default", "savedsearches"])
+@pytest.mark.parametrize("line_break", ["\\n", "\\r", "\\r\\n"])
+def test_splunk_keyword_regex_line_break_unsupported(
+    splunk_backend: SplunkBackend, fmt, line_break
+):
+    # double-quoted YAML: the escape becomes a real line break in the expression
+    rule = SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: valueA
+                keywords:
+                    '|re': "x{line_break}| search y=1 | table z"
+                condition: sel and keywords
+        """
+    )
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="Line breaks"):
+        splunk_backend.convert(rule, fmt)
+
+
+def test_splunk_keyword_regex_escaped_line_break_kept(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(keyword_regex_rule("keywords", "a\\nb")) == [
+        '*\n| regex _raw="a\\\\nb"'
+    ]
+
+
+def test_splunk_or_regex_with_search_command_text_not_hoisted(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel1:
+                    CommandLine|re: "x\n| search a=1|stats count"
+                sel2:
+                    Image: foo
+                condition: sel1 or sel2
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        '*\n| rex field=CommandLine "(?<CommandLineMatch>x\n| search a=1|stats count)"'
+        '\n| eval CommandLineCondition=if(isnotnull(CommandLineMatch), "true", "false")'
+        '\n| search CommandLineCondition="true" OR Image="foo"'
+    ]
+
+
+def test_splunk_hoisting_ignores_search_command_text_in_regex(
+    splunk_backend: SplunkBackend,
+):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: bar
+                filter:
+                    fieldA|re: "x\n| search a=1"
+                    fieldB|re: b
+                condition: sel and not filter
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        'fieldC="bar"'
+        '\n| rex field=fieldA "(?<fieldAMatch>x\n| search a=1)"'
+        '\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")'
+        '\n| rex field=fieldB "(?<fieldBMatch>b)"'
+        '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
+        '\n| search NOT (fieldACondition="true" fieldBCondition="true")'
+    ]
+
+
+def test_splunk_hoisting_value_with_escaped_quote(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: 'x"'
+                    fieldD: 'y\'
+                filter:
+                    fieldA|re: a
+                    fieldB|re: b
+                condition: sel and not filter
+        """
+    )
+    assert splunk_backend.convert(rule) == [
+        'fieldC="x\\"" fieldD="y\\\\"'
+        '\n| rex field=fieldA "(?<fieldAMatch>a)"'
+        '\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")'
+        '\n| rex field=fieldB "(?<fieldBMatch>b)"'
+        '\n| eval fieldBCondition=if(isnotnull(fieldBMatch), "true", "false")'
+        '\n| search NOT (fieldACondition="true" fieldBCondition="true")'
+    ]
+
+
+DATA_MODEL_PREFIX = '| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where '
+DATA_MODEL_BY = " by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id Processes.process_guid Processes.process_id Processes.user"
+DATA_MODEL_SUFFIX = ' | `drop_dm_object_name(Processes)` | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime) | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime) '
+
+
+def data_model_rule(detection: str) -> SigmaCollection:
+    return SigmaCollection.from_yaml(
+        f"""
+title: Test
+status: test
+logsource:
+    category: process_creation
+    product: windows
+detection:
+{detection}
+"""
+    )
+
+
+def test_splunk_data_model_value_with_pipeline_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel:
+        CommandLine: "x\n| search a=1 | table b\n| "
+    condition: sel"""
+    )
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + 'Processes.process="x | search a=1 | table b | "'
+        + DATA_MODEL_BY
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_regex_with_search_command_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel:
+        ParentImage|endswith: explorer.exe
+        CommandLine|re: "x\n| search a=1"
+    condition: sel"""
+    )
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + 'Processes.parent_process_path="*explorer.exe"'
+        + DATA_MODEL_BY
+        + ' | regex Processes.process="x | search a=1"'
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_or_regex_with_search_command_text():
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        r"""    sel_img:
+        ParentImage|endswith: explorer.exe
+    sel_cmd:
+        - CommandLine|contains: "y\n| search b=2\n| "
+        - CommandLine|re: "x\n| search a=1"
+    condition: all of sel_*"""
+    )
+    main = 'Processes.parent_process_path="*explorer.exe" (Processes.process="*y | search b=2 | *" OR processCondition="true")'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX
+        + 'Processes.parent_process_path="*explorer.exe"'
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>x | search a=1)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+DATA_MODEL_PREFIX_NO_WHERE = DATA_MODEL_PREFIX.removesuffix(" where ")
+
+
+def test_splunk_data_model_or_regex_without_independent_terms():
+    # The condition field is created by eval after tstats: it can't be in the WHERE clause.
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        """    sel:
+        - CommandLine|contains: test_value
+        - CommandLine|re: foo.*bar
+    condition: sel"""
+    )
+    main = 'Processes.process="*test_value*" OR processCondition="true"'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX_NO_WHERE
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>foo.*bar)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+def test_splunk_data_model_or_regex_top_level_or():
+    # A term of a top-level OR can't be moved into the WHERE clause as a conjunct.
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    rule = data_model_rule(
+        """    sel_img:
+        ParentImage|endswith: explorer.exe
+    sel_cmd:
+        CommandLine|re: foo.*bar
+    condition: 1 of sel_*"""
+    )
+    main = 'Processes.parent_process_path="*explorer.exe" OR processCondition="true"'
+    assert splunk_backend.convert(rule, "data_model") == [
+        DATA_MODEL_PREFIX_NO_WHERE
+        + DATA_MODEL_BY
+        + ' | rex field=Processes.process "(?<processMatch>foo.*bar)"'
+        + ' | eval processCondition=if(isnotnull(processMatch), "true", "false")'
+        + " | search "
+        + main
+        + DATA_MODEL_SUFFIX
+    ]
+
+
+@pytest.mark.parametrize(
+    "field,name",
+    [
+        ("c-uri", "c_uri"),
+        ("1field", "_1field"),
+        ("Event.1x-y", "_1x_y"),
+        ("fäld", "f_ld"),
+        ("a.", "_"),
+    ],
+)
+def test_splunk_or_regex_group_names_valid(splunk_backend: SplunkBackend, field, name):
+    """The rex group and eval field names are valid PCRE group and eval field names."""
+    result = splunk_backend.convert(
+        SigmaCollection.from_yaml(
+            f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel1:
+                    {field}|re: foo
+                sel2:
+                    fieldB: bar
+                condition: sel1 or sel2
+        """
+        )
+    )
+    assert result == [
+        f'*\n| rex field={field} "(?<{name}Match>foo)"'
+        f'\n| eval {name}Condition=if(isnotnull({name}Match), "true", "false")'
+        f'\n| search {name}Condition="true" OR fieldB="bar"'
+    ]
+
+
+def test_splunk_single_wildcard_as_regex(splunk_backend: SplunkBackend):
+    """The search command has no single character wildcard: ? is matched with a regex."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo?bar'
+                    fieldB|contains: 'x?y'
+                    fieldC: valueC
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo.bar$"\n| regex fieldB="(?i)^.*x.y.*$"'
+    ]
+
+
+def test_splunk_single_wildcard_escaped_kept(splunk_backend: SplunkBackend):
+    """An escaped ? is a literal question mark and stays in the search expression."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: 'foo\?bar'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['fieldA="foo?bar"']
+
+
+def test_splunk_single_wildcard_in_or(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                    fieldA:
+                        - 'foo?bar'
+                        - valueA
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo.bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
+    ]
+
+
+def test_splunk_single_wildcard_negated(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldC: valueC
+                filter:
+                    fieldA: 'foo?bar'
+                condition: sel and not filter
+        """
+    )
+
+    assert splunk_backend.convert(rule) == [
+        'fieldC="valueC"\n| regex fieldA!="(?i)^foo.bar$"'
+    ]
+
+
+def test_splunk_single_wildcard_keyword(splunk_backend: SplunkBackend):
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    - 'foo?bar'
+                condition: keywords
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo.bar"']
+
+
+def test_splunk_fieldref_special_characters(splunk_backend: SplunkBackend):
+    """Field names in the where command are only enclosed in single quotes."""
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    c-uri|fieldref: cs-host
+                condition: sel
+        """
+            )
+        )
+        == ["*\n| where 'c-uri'='cs-host'"]
+    )
+
+
+def test_splunk_savedsearches_duplicate_titles(splunk_backend: SplunkBackend):
+    """Splunk merges stanzas with the same name, so each rule gets a unique stanza."""
+    rule = """
+title: {title}
+status: test
+logsource:
+    category: test_category
+    product: test_product
+detection:
+    sel:
+        fieldA: {value}
+    condition: sel
+"""
+    rules = "---".join(
+        rule.format(title=title, value=value)
+        for title, value in [
+            ("Test", "a"),
+            ("Test", "b"),
+            ("Test (2)", "c"),
+            ("Other", "d"),
+            ("Test", "e"),
+        ]
+    )
+    output = splunk_backend.convert(SigmaCollection.from_yaml(rules), "savedsearches")
+    stanzas = [line for line in output.split("\n") if line.startswith("[")]
+    assert stanzas == [
+        "[default]",
+        "[Test]",
+        "[Test (2)]",
+        "[Test (2) (2)]",
+        "[Other]",
+        "[Test (3)]",
+    ]
+    assert '[Test (2)]\ndescription = \nsearch = fieldA="b"' in output
