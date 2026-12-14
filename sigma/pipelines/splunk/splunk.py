@@ -236,6 +236,13 @@ def splunk_cim_data_model():
                 rule_condition_linking=any,
             ),
             ProcessingItem(
+                identifier="splunk_dm_registry_delete_action",
+                transformation=AddConditionTransformation(
+                    {"Registry.action": "deleted"}
+                ),
+                rule_conditions=[logsource_windows_registry_delete()],
+            ),
+            ProcessingItem(
                 identifier="splunk_dm_fields_sysmon_registry",
                 transformation=SetStateTransformation(
                     "fields", splunk_windows_registry_cim_mapping.values()

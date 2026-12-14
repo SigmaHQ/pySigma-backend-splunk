@@ -29,6 +29,7 @@ import requests
 
 from sigma.backends.splunk import SplunkBackend
 from sigma.collection import SigmaCollection
+from sigma.pipelines.splunk import splunk_cim_data_model
 
 SPLUNK_URL = os.environ.get("SPLUNK_URL", "https://localhost:8089").rstrip("/")
 SPLUNK_USERNAME = os.environ.get("SPLUNK_USERNAME", "admin")
@@ -116,6 +117,17 @@ DETECTION_EVENTS: List[Dict[str, Any]] = [
     {"id": "ref2", "refA": "same", "refB": "different"},
     {"id": "keyword1", "Message": "Failed to generate curve25519 keys"},
     {"id": "nested1", "parent": {"child": "nestedvalue"}},
+    *(
+        {
+            "id": f"registry_{action}",
+            "Registry": {"action": action, "registry_key_name": "ExampleKey"},
+        }
+        for action in ("created", "deleted", "modified", "read")
+    ),
+    {
+        "id": "registry_unrelated",
+        "Registry": {"action": "deleted", "registry_key_name": "OtherKey"},
+    },
 ]
 
 # Events for correlation tests with explicit timestamps.
@@ -801,6 +813,41 @@ def detection_rule(
 )
 def test_connect_detection(splunk, backend, detection, expected):
     query = backend.convert(detection_rule(detection))[0]
+    assert matched_ids(splunk, query) == expected, query
+
+
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        ("registry_delete", {"registry_deleted"}),
+        (
+            "registry_event",
+            {
+                "registry_created",
+                "registry_deleted",
+                "registry_modified",
+                "registry_read",
+            },
+        ),
+    ],
+)
+def test_connect_registry_cim_logsource(splunk, category, expected):
+    query = SplunkBackend(processing_pipeline=splunk_cim_data_model()).convert(
+        SigmaCollection.from_yaml(
+            f"""
+            title: Registry CIM logsource
+            status: test
+            logsource:
+                category: {category}
+                product: windows
+            detection:
+                selection:
+                    TargetObject: ExampleKey
+                condition: selection
+            """
+        )
+    )[0]
+
     assert matched_ids(splunk, query) == expected, query
 
 

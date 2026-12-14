@@ -954,7 +954,7 @@ detection:
     """
     assert splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model") == [
         """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Registry where
-Registry.registry_key_name="test" by Registry.dest Registry.registry_value_data Registry.action Registry.process_path Registry.process_guid Registry.process_id Registry.registry_key_name
+Registry.action="deleted" Registry.registry_key_name="test" by Registry.dest Registry.registry_value_data Registry.action Registry.process_path Registry.process_guid Registry.process_id Registry.registry_key_name
 | `drop_dm_object_name(Registry)`
 | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime)
 | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(lastTime)
@@ -2394,6 +2394,15 @@ detection:
         "[Test (3)]",
     ]
     assert '[Test (2)]\ndescription = \nsearch = fieldA="b"' in output
+
+
+@pytest.mark.parametrize("span", ["1mon", "1month", "2months"])
+def test_splunk_data_model_tstats_span_month_units(span):
+    assert SplunkBackend._data_model_span_re.match(span)
+
+
+def test_splunk_data_model_tstats_span_misspelled_month():
+    assert not SplunkBackend._data_model_span_re.match("1mont")
 
 
 def test_splunk_or_regex_numbering_after_failed_rule():
