@@ -2394,3 +2394,12 @@ detection:
         "[Test (3)]",
     ]
     assert '[Test (2)]\ndescription = \nsearch = fieldA="b"' in output
+
+
+@pytest.mark.parametrize("span", ["1mon", "1month", "2months"])
+def test_splunk_data_model_tstats_span_month_units(span):
+    assert SplunkBackend._data_model_span_re.match(span)
+
+
+def test_splunk_data_model_tstats_span_misspelled_month():
+    assert not SplunkBackend._data_model_span_re.match("1mont")
