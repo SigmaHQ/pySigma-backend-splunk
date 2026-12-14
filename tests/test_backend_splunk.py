@@ -437,7 +437,7 @@ def test_splunk_or_regex_dotted_fields_same_suffix(splunk_backend: SplunkBackend
         )
     )
     assert result == [
-        '\n| rex field=a.x "(?<xMatch>A)"'
+        '*\n| rex field=a.x "(?<xMatch>A)"'
         '\n| eval xCondition=if(isnotnull(xMatch), "true", "false")'
         '\n| rex field=b.x "(?<xMatch2>B)"'
         '\n| eval xCondition2=if(isnotnull(xMatch2), "true", "false")'
