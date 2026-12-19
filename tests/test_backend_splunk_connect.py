@@ -102,6 +102,14 @@ DETECTION_EVENTS: List[Dict[str, Any]] = [
     {"id": "star2", "Pattern": "literalXstar"},
     {"id": "star3", "Pattern": "C:\\Temp\\star*file.txt"},
     {"id": "star4", "Pattern": "C:\\Temp\\starXfile.txt"},
+    {"id": "midwild1", "Wild": "foobar"},
+    {"id": "midwild2", "Wild": "foo x bar"},
+    {"id": "midwild3", "Wild": "foo(bar"},
+    {"id": "midwild4", "Wild": "foo--bar"},
+    {"id": "midwild5", "Wild": "-enc x bypass"},
+    {"id": "midwild6", "Wild": "pre foo x bar"},
+    {"id": "midwild7", "Wild": "C:\\Windows\\Program Files\\cmd.exe"},
+    {"id": "midwild8", "Wild": "barfoo"},
     {"id": "space1", "field name": "value with space"},
     {"id": "space2", "field name": "other value"},
     {"id": "ip1", "ipfield": "192.168.1.1"},
@@ -583,6 +591,73 @@ def detection_rule(
             """,
             {"star3"},
             id="escaped_wildcard_path",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild: 'foo*bar'
+            condition: sel
+            """,
+            {"midwild1", "midwild2", "midwild3", "midwild4"},
+            id="unindexed_wildcard",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild: '-enc*bypass'
+            condition: sel
+            """,
+            {"midwild5"},
+            id="unindexed_wildcard_leading_minor_breaker",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild|endswith: 'pre foo*bar'
+            condition: sel
+            """,
+            {"midwild6"},
+            id="unindexed_wildcard_second_term",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild:
+                    - 'foo*bar'
+                    - 'barfoo'
+            condition: sel
+            """,
+            {"midwild1", "midwild2", "midwild3", "midwild4", "midwild8"},
+            id="unindexed_wildcard_or",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild: '*'
+            filter:
+                Wild: 'foo*bar'
+            condition: sel and not filter
+            """,
+            {"midwild5", "midwild6", "midwild7", "midwild8"},
+            id="unindexed_wildcard_negated",
+        ),
+        pytest.param(
+            """
+            keywords:
+                - 'foo*bar'
+            condition: keywords
+            """,
+            {"basic3", "midwild1", "midwild2", "midwild3", "midwild4", "midwild6"},
+            id="unindexed_wildcard_keyword",
+        ),
+        pytest.param(
+            """
+            sel:
+                Wild: 'C:\\Windows\\\\*\\cmd.exe'
+            condition: sel
+            """,
+            {"midwild7"},
+            id="wildcard_path",
         ),
         pytest.param(
             """
