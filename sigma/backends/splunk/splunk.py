@@ -284,6 +284,9 @@ class SplunkBackend(TextQueryBackend):
 
     re_expression: ClassVar[str] = "{regex}"
     re_escape_char: ClassVar[str] = "\\"
+    # Splunk quoted search strings don't process backslash escapes other than \", so regex
+    # backslashes must be emitted as-is instead of being doubled (e.g. `\*` for a literal *).
+    re_escape_escape_char: ClassVar[bool] = False
     re_escape: ClassVar[Tuple[str]] = ('"',)
 
     cidr_expression: ClassVar[str] = '{field}="{value}"'
