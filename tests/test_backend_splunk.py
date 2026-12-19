@@ -1655,7 +1655,7 @@ def test_splunk_escaped_wildcard_as_regex(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
+        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\*bar$"\n| regex fieldB="(?i)^.*x\\*y.*$"'
     ]
 
 
@@ -1678,7 +1678,7 @@ def test_splunk_escaped_wildcard_not_in_in_expression(splunk_backend: SplunkBack
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo\\\\*bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
+        'fieldC="valueC"\n| rex field=fieldA "(?<fieldAMatch>(?i)^foo\\*bar$)"\n| eval fieldACondition=if(isnotnull(fieldAMatch), "true", "false")\n| search (fieldACondition="true" OR fieldA="valueA")'
     ]
 
 
@@ -1697,7 +1697,7 @@ def test_splunk_escaped_wildcard_keyword(splunk_backend: SplunkBackend):
         """
     )
 
-    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\\\*bar"']
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\*bar"']
 
 
 def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
@@ -1717,7 +1717,7 @@ def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldA="C:\\\\Temp\\\\foo*"\n| regex fieldA="(?i)^C:\\\\\\\\Temp\\\\\\\\foo\\\\*.*$"'
+        'fieldA="C:\\\\Temp\\\\foo*"\n| regex fieldA="(?i)^C:\\\\Temp\\\\foo\\*.*$"'
     ]
 
 
@@ -1767,7 +1767,7 @@ def test_splunk_escaped_wildcard_negated_no_prefilter(splunk_backend: SplunkBack
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldC="valueC"\n| regex fieldA!="(?i)^foo\\\\*bar$"'
+        'fieldC="valueC"\n| regex fieldA!="(?i)^foo\\*bar$"'
     ]
 
 
@@ -1824,7 +1824,7 @@ def test_splunk_keyword_regex_quote_and_backslash_escaped(
 ):
     assert splunk_backend.convert(
         keyword_regex_rule("keywords", 'a" | delete\\\\')
-    ) == ['*\n| regex _raw="a\\" | delete\\\\\\\\"']
+    ) == ['*\n| regex _raw="a\\" | delete\\\\"']
 
 
 KEYWORD_REGEX_REX = (
@@ -2035,7 +2035,7 @@ def test_splunk_keyword_regex_line_break_unsupported(
 
 def test_splunk_keyword_regex_escaped_line_break_kept(splunk_backend: SplunkBackend):
     assert splunk_backend.convert(keyword_regex_rule("keywords", "a\\nb")) == [
-        '*\n| regex _raw="a\\\\nb"'
+        '*\n| regex _raw="a\\nb"'
     ]
 
 
@@ -2474,3 +2474,22 @@ detection:
     assert len(backend.errors) == 1
     assert result == expected
     assert "fieldAMatch2" not in result[0]
+
+
+def test_splunk_keyword_literal_wildcard_single_backslash(splunk_backend: SplunkBackend):
+    """Splunk search strings don't unescape backslashes, so a literal * regex uses a single \\*."""
+    rule = SigmaCollection.from_yaml(
+        r"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                keywords:
+                    - 'select \*'
+                condition: keywords
+        """
+    )
+
+    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)select \\*"']
