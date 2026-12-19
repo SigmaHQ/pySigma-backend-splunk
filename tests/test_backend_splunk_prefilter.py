@@ -24,12 +24,16 @@ def prefilter(regex: str, *flags: SigmaRegularExpressionFlag) -> Optional[str]:
     ("regex", "expected"),
     [
         # unanchored: the first term starts with a wildcard and isn't looked up in the index
-        pytest.param("xxx.yyy", "*xxx*yyy*", id="dot"),
-        pytest.param("xxx[a-f]+yyy", "*xxx*yyy*", id="class"),
-        pytest.param("xxx\\Wyyy", "*xxx*yyy*", id="unsafe_class_escape"),
-        pytest.param("foo", "*foo*", id="literal"),
-        pytest.param("\\bword\\b", "*word*", id="word_boundary"),
-        pytest.param("^.*xxx.yyy.*$", "*xxx*yyy*", id="leading_dot_star"),
+        pytest.param("xxx.yyy", None, id="dot"),
+        pytest.param("xxx[a-f]+yyy", None, id="class"),
+        pytest.param("foo", None, id="literal"),
+        pytest.param("\\bword\\b", None, id="word_boundary"),
+        pytest.param("^.*xxx.yyy.*$", None, id="leading_dot_star"),
+        # a later term starts with a literal character and is looked up in the index
+        pytest.param("xxx\\W yyy", "*xxx* yyy*", id="unanchored_later_term"),
+        pytest.param("foo bar.baz", "*foo bar*", id="unanchored_later_term_gap"),
+        pytest.param("a\\(b[a-f]+c", "*a(b*c*", id="unanchored_bracket"),
+        pytest.param("x-yy.z", None, id="unanchored_dash"),
         # anchored: a gap that may match a major breaker ends the prefilter
         pytest.param("^xxx.yyy$", "xxx*", id="anchored_dot"),
         pytest.param("^xxx.*yyy", "xxx*", id="anchored_dot_star"),
@@ -55,16 +59,16 @@ def prefilter(regex: str, *flags: SigmaRegularExpressionFlag) -> Optional[str]:
         pytest.param("^a%.b", "a%*", id="percent_may_start_term"),
         # Splunk can't escape * in search terms
         pytest.param("^literal\\*star$", "literal*", id="literal_star"),
-        pytest.param("^\\*foo$", "*foo", id="leading_literal_star"),
+        pytest.param("^\\*foo$", None, id="leading_literal_star"),
         # Windows paths
         pytest.param("^C:\\\\Windows\\\\.*\\.exe$", "C:\\Windows\\*", id="path"),
-        pytest.param("\\\\(?:cmd|powershell)\\.exe$", "*\\*.exe", id="path_group"),
-        pytest.param("^[^\\\\]+\\\\x$", "*\\x", id="path_negated_class"),
+        pytest.param("\\\\(?:cmd|powershell)\\.exe$", None, id="path_group"),
+        pytest.param("^[^\\\\]+\\\\x$", None, id="path_negated_class"),
         # escapes
         pytest.param("^abc\\x41.d", "abcA*", id="hex_escape"),
         pytest.param("^a\\x{42}c", "aBc*", id="hex_escape_braces"),
         pytest.param("^a\\tb", "a*", id="tab"),
-        pytest.param("a\\nb", "*a*b*", id="line_break"),
+        pytest.param("^a\\nb", "a*", id="line_break"),
         pytest.param('say "hel+o"', '*say "he*o"*', id="double_quote"),
         pytest.param("^x\\1y", "x*", id="back_reference"),
         pytest.param("^ab\\Qc.d\\E", "ab*", id="quoted_sequence"),
@@ -101,7 +105,8 @@ def test_regex_prefilter(regex, expected):
 
 def test_regex_prefilter_multiline():
     """Anchors match at line breaks in multiline mode."""
-    assert prefilter("^xxx.yyy$", SigmaRegularExpressionFlag.MULTILINE) == "*xxx*yyy*"
+    assert prefilter("^xxx.yyy$", SigmaRegularExpressionFlag.MULTILINE) is None
+    assert prefilter("^a b.c", SigmaRegularExpressionFlag.MULTILINE) == "*a b*"
 
 
 @pytest.mark.parametrize(
@@ -193,17 +198,26 @@ def test_splunk_regex_prefilter_keyword():
     sel:
         fieldA: valueA
     keywords:
-        '|re': 'xxx[a-f]+yyy'
+        '|re': 'foo xxx[a-f]+yyy'
     condition: sel and keywords
-""") == ['fieldA="valueA" "*xxx*yyy*"\n| regex _raw="xxx[a-f]+yyy"']
+""") == ['fieldA="valueA" "*foo xxx*yyy*"\n| regex _raw="foo xxx[a-f]+yyy"']
+
+
+def test_splunk_regex_prefilter_unanchored():
+    """A prefilter that starts with a wildcard isn't looked up in the index."""
+    assert convert("""
+    sel:
+        fieldA|re: 'xxx[a-f]+yyy'
+    condition: sel
+""") == ['*\n| regex fieldA="xxx[a-f]+yyy"']
 
 
 def test_splunk_regex_prefilter_single_wildcard_keyword():
     assert convert("""
     keywords:
-        - 'xxx?yyy'
+        - 'foo xxx?yyy'
     condition: keywords
-""") == ['"*xxx*yyy*"\n| regex _raw="(?i)xxx.yyy"']
+""") == ['"*foo xxx*"\n| regex _raw="(?i)foo xxx.yyy"']
 
 
 def test_splunk_regex_prefilter_data_model():

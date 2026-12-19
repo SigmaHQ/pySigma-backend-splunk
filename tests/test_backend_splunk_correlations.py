@@ -294,7 +294,7 @@ correlation:
     assert splunk_backend.convert(correlation_rule) == [
         """| multisearch
 [ search fieldA="value1" fieldB="value2" | eval event_type="base_rule" ]
-[ search fieldA="value1" fieldB="*value2*"
+[ search fieldA="value1"
 | regex fieldB="value2" | eval event_type="base_rule2" ]
 
 | bin _time span=15m
@@ -333,7 +333,7 @@ correlation:
             """
     )
     assert splunk_backend.convert(correlation_rule) == [
-        """fieldA="value1" fieldB="*value2*"
+        """fieldA="value1"
 | regex fieldB="value2"
 
 | bin _time span=15m
@@ -801,7 +801,7 @@ correlation:
     assert splunk_backend.convert(
         correlation_rule, correlation_method="streamstats"
     ) == [
-        """fieldA="value1" fieldB="*value2*"
+        """fieldA="value1"
 | regex fieldB="value2"
 
 | sort 0 _time

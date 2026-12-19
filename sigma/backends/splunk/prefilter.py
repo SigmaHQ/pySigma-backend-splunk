@@ -4,8 +4,8 @@ Derive search terms from regular expressions that retrieve a superset of the mat
 The Splunk search command has no regular expression syntax, so the backend matches regular
 expressions with a regex command after the main search. Without a search term for the value,
 the main search retrieves all events of the searched indexes. This module derives a wildcard
-value from a regular expression, e.g. ``^xxx[a-f]+yyy$`` becomes ``xxx*yyy`` and ``xxx.yyy``
-becomes ``*xxx*yyy*``, that the main search can use as prefilter.
+value from a regular expression, e.g. ``^xxx[a-f]+yyy$`` becomes ``xxx*yyy``, that the main
+search can use as prefilter.
 
 Splunk looks up search terms in the index lexicon, which contains the tokens of the indexed
 events. Events are split into tokens at major breakers like spaces, brackets or ``*``. A search
@@ -15,6 +15,10 @@ search term is split at the major breakers of its literal text, and a term that 
 wildcard isn't looked up in the lexicon. Therefore, a part of the regular expression is replaced
 by a wildcard only if it can't match a major breaker or if the term it belongs to starts with a
 wildcard. Otherwise the prefilter ends with a wildcard at this point.
+
+A prefilter is only derived if one of its terms starts with a literal character. Splunk reads all
+events for a prefilter whose terms all start with a wildcard, e.g. ``*xxx*yyy*`` for the
+unanchored regular expression ``xxx.yyy``, so it would only make the query longer.
 
 The analysis is conservative: constructs that aren't understood end the prefilter or prevent
 it. Zero-width assertions are dropped, which can only widen the set of matching values.
@@ -335,7 +339,7 @@ def regex_prefilter(
 ) -> Optional[SigmaString]:
     """
     Return a wildcard value that matches a superset of the values matched by the regular
-    expression, or None if there is no such value that restricts the search.
+    expression, or None if there is no such value that Splunk can look up in the index.
 
     The value is matched case-insensitively like Splunk search terms.
     """
@@ -354,8 +358,10 @@ def regex_prefilter(
 
     # term_start: the next item starts a new search term
     # term_wildcard: the current search term starts with a wildcard
+    # indexed: a search term starts with a literal character and is looked up in the index
     term_start = True
     term_wildcard = False
+    indexed = False
     if not parser.anchored_start:
         add_wildcard()
         term_start = False
@@ -375,6 +381,7 @@ def regex_prefilter(
             elif term_start:
                 term_start = False
                 term_wildcard = False
+                indexed = True
         elif item[0] == "gap":
             if term_start:
                 term_start = False
@@ -391,7 +398,7 @@ def regex_prefilter(
     if not stopped and not parser.anchored_end:
         add_wildcard()
 
-    if not any(isinstance(part, str) and part.isalnum() for part in parts):
+    if not indexed:
         return None
     value = SigmaString()
     value.s = parts

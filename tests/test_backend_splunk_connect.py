@@ -874,6 +874,8 @@ def prefilter_raw_ids(match) -> set:
         "^xxx-?yyy$",
         "^pre xxx.yyy",
         "^pre xxx[a-z.]*yyy",
+        "pre xxx.yyy",
+        "e xxx[a-z.]*yyy",
         "(?i)^xxx[a-f]+yyy$",
         "^xxx\\*yyy$",
         "^C:\\\\Windows\\\\.*\\\\cmd\\.exe$",
