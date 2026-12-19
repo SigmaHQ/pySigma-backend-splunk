@@ -1,5 +1,6 @@
 import hashlib
 import re
+import string
 from sigma.conversion.state import ConversionState
 from sigma.modifiers import SigmaRegularExpression
 from sigma.correlations import (
@@ -55,6 +56,9 @@ from typing import (
 # rule content to terminate the enclosing syntax element and inject SPL (e.g. a pipe followed by
 # an arbitrary command) or break out of a savedsearches.conf line.
 _unsafe_identifier_re: Pattern = re.compile(r"[\"'`\\|\x00-\x1f\x7f]")
+# Major and minor breakers of the default Splunk segmentation (segmenters.conf).
+_major_breakers: Set[str] = set("[]<>(){}|!;,'\"*&?+") | set(string.whitespace)
+_minor_breakers: Set[str] = set("/:=@.-$#%\\_")
 # Field names used unquoted in deferred pipeline commands (regex, rex, where).
 _deferred_field_re: Pattern = re.compile(r"^[\w.\-]+$")
 # Field names that can be emitted unquoted in a `| table` command.
@@ -594,10 +598,77 @@ class SplunkBackend(TextQueryBackend):
             part is SpecialChars.WILDCARD_SINGLE for part in value.s
         )
 
+    @staticmethod
+    def _has_unindexed_wildcard(value: Any) -> bool:
+        """
+        Return True if value contains a wildcard that Splunk may not find in the index.
+
+        Splunk splits events into terms at major breakers like spaces or brackets when indexing
+        them, and looks up the terms of a search value in the index. A term with a wildcard
+        followed by more characters, e.g. foo*bar, doesn't find values whose part matched by
+        the wildcard contains a major breaker, like "foo x bar". This doesn't happen if the
+        term starts with a wildcard, which isn't looked up in the index, or if it contains a
+        minor breaker like . or \\ other than at its start or end. -- and %-escapes like %20
+        are treated as major breakers.
+        """
+        if not isinstance(value, SigmaString):
+            return False
+        chars: List[Union[str, SpecialChars]] = []
+        for part in value.s:
+            if isinstance(part, str):
+                chars.extend(part)
+            elif part is SpecialChars.WILDCARD_MULTI:
+                chars.append(part)
+            else:
+                return False
+        terms: List[List[Union[str, SpecialChars]]] = [[]]
+        i = 0
+        while i < len(chars):
+            c = chars[i]
+            if c in _major_breakers:
+                terms.append([])
+                i += 1
+            elif chars[i : i + 2] == ["-", "-"]:
+                terms.append([])
+                i += 2
+            elif (
+                c == "%"
+                and len(chars) > i + 2
+                and all(
+                    isinstance(h, str) and h in string.hexdigits
+                    for h in chars[i + 1 : i + 3]
+                )
+            ):
+                terms.append([])
+                i += 3
+            else:
+                terms[-1].append(c)
+                i += 1
+        for term in terms:
+            if not term or term[0] is SpecialChars.WILDCARD_MULTI:
+                continue
+            if SpecialChars.WILDCARD_MULTI not in term:
+                continue
+            first_wildcard = term.index(SpecialChars.WILDCARD_MULTI)
+            if all(c is SpecialChars.WILDCARD_MULTI for c in term[first_wildcard:]):
+                continue  # a wildcard at the end of a term is found in the index
+            inner = term
+            while inner and inner[0] in _minor_breakers:
+                inner = inner[1:]
+            while inner and inner[-1] in _minor_breakers:
+                inner = inner[:-1]
+            if not any(c in _minor_breakers for c in inner):
+                return True
+        return False
+
     @classmethod
     def _needs_regex(cls, value: Any) -> bool:
         """Return True if value can't be matched exactly by a search expression."""
-        return cls._has_literal_wildcard(value) or cls._has_single_wildcard(value)
+        return (
+            cls._has_literal_wildcard(value)
+            or cls._has_single_wildcard(value)
+            or cls._has_unindexed_wildcard(value)
+        )
 
     def _convert_literal_wildcard_as_re(
         self,
@@ -607,8 +678,9 @@ class SplunkBackend(TextQueryBackend):
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
         """
-        Match a string value that contains a literal * or the single character wildcard ? with
-        a case-insensitive regular expression.
+        Match a string value that contains a literal *, the single character wildcard ? or a
+        wildcard that Splunk may not find in the index with a case-insensitive regular
+        expression.
         """
         regex = cond.value.convert(
             escape_char="\\",
@@ -627,17 +699,17 @@ class SplunkBackend(TextQueryBackend):
     @staticmethod
     def _literal_wildcard_prefilter(value: SigmaString) -> Optional[SigmaString]:
         """
-        Return a search value that matches a superset of the events matched by value, which
-        contains a literal * or a single character wildcard: the part before the first literal
-        * or single character wildcard followed by a wildcard.
+        Return a search value that matches a superset of the events matched by value, which is
+        matched with a regular expression: the part before the first literal * or wildcard
+        followed by a wildcard.
 
         Splunk splits values at * when indexing them, so a search term with a wildcard in the
         middle of a word doesn't find them. A wildcard at the end of the term does. Return None
-        if there is no such part or if it contains a wildcard itself.
+        if there is no such part.
         """
         prefix_len = 0
         for part in value.s:
-            if part is SpecialChars.WILDCARD_SINGLE:
+            if part in (SpecialChars.WILDCARD_SINGLE, SpecialChars.WILDCARD_MULTI):
                 break
             if not isinstance(part, str):
                 return None
@@ -684,7 +756,8 @@ class SplunkBackend(TextQueryBackend):
         cond: Union[ConditionOR, ConditionAND],
         state: ConversionState,
     ) -> bool:
-        # values with a literal * or ? wildcard are converted into regular expressions
+        # values with a literal *, a ? wildcard or a wildcard that may not be found in the index
+        # are converted into regular expressions
         if any(self._needs_regex(getattr(arg, "value", None)) for arg in cond.args):
             return False
         return super().decide_convert_condition_as_in_expression(cond, state)

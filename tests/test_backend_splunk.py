@@ -1,8 +1,10 @@
+import textwrap
 from sigma.exceptions import SigmaError, SigmaFeatureNotSupportedByBackendError
 import pytest
 from sigma.backends.splunk import SplunkBackend
 from sigma.backends.splunk.splunk import SplunkDeferredORRegularExpression
 from sigma.collection import SigmaCollection
+from sigma.types import SigmaString
 from sigma.processing.pipeline import ProcessingPipeline
 from sigma.pipelines.splunk import splunk_cim_data_model
 
@@ -1725,9 +1727,7 @@ def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
     "value",
     [
         pytest.param(r"\*foo", id="leading_literal_wildcard"),
-        pytest.param(r"f*oo\*bar", id="wildcard_before_literal_wildcard"),
         pytest.param(r"?foo", id="leading_single_wildcard"),
-        pytest.param(r"f*o?o", id="wildcard_before_single_wildcard"),
     ],
 )
 def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, value):
@@ -2474,3 +2474,125 @@ detection:
     assert len(backend.errors) == 1
     assert result == expected
     assert "fieldAMatch2" not in result[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "prefilter"),
+    [
+        pytest.param(r"f*oo\*bar", "f*", id="wildcard_before_literal_wildcard"),
+        pytest.param(r"f*o?o", "f*", id="wildcard_before_single_wildcard"),
+    ],
+)
+def test_splunk_escaped_wildcard_prefilter_before_wildcard(
+    splunk_backend: SplunkBackend, value, prefilter
+):
+    """The prefilter ends at the first wildcard, which a trailing wildcard replaces."""
+    rule = SigmaCollection.from_yaml(
+        f"""
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+                sel:
+                    fieldA: '{value}'
+                condition: sel
+        """
+    )
+
+    assert splunk_backend.convert(rule)[0].startswith(
+        f'fieldA="{prefilter}"\n| regex fieldA='
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("foo*bar", True, id="middle"),
+        pytest.param("a*b*c", True, id="multiple"),
+        pytest.param("foo*bar*", True, id="middle_and_trailing"),
+        pytest.param("foo bar*baz", True, id="second_term"),
+        pytest.param("-enc*bypass", True, id="leading_minor_breaker"),
+        pytest.param("foo*bar.", True, id="trailing_minor_breaker"),
+        pytest.param("x--foo*bar", True, id="double_dash"),
+        pytest.param("*x--foo*bar", True, id="double_dash_after_leading_wildcard"),
+        pytest.param("x%20foo*bar", True, id="percent_escape"),
+        pytest.param("foo*", False, id="trailing"),
+        pytest.param("*foo*bar*", False, id="leading"),
+        pytest.param("foo *bar*baz", False, id="second_term_leading"),
+        pytest.param("foo", False, id="no_wildcard"),
+        pytest.param("x.foo*bar", False, id="minor_breaker_before"),
+        pytest.param("foo*-bar", False, id="minor_breaker_after"),
+        pytest.param("ab_*d", False, id="underscore"),
+        pytest.param("C:\\Windows\\\\*\\cmd.exe", False, id="path"),
+    ],
+)
+def test_splunk_unindexed_wildcard(value, expected):
+    assert SplunkBackend._has_unindexed_wildcard(SigmaString(value)) == expected
+
+
+def unindexed_wildcard_rule(detection: str) -> SigmaCollection:
+    return SigmaCollection.from_yaml(
+        """
+            title: Test
+            status: test
+            logsource:
+                category: test_category
+                product: test_product
+            detection:
+        """
+        + textwrap.indent(textwrap.dedent(detection), " " * 16)
+    )
+
+
+def test_splunk_unindexed_wildcard_as_regex(splunk_backend: SplunkBackend):
+    """
+    A wildcard in the middle of a term doesn't find values with a major breaker in the part
+    matched by the wildcard: the value is matched with a regular expression and the part before
+    the wildcard is used as prefilter.
+    """
+    assert splunk_backend.convert(
+        unindexed_wildcard_rule(
+            """
+            sel:
+                fieldA: 'foo*bar'
+                fieldB|startswith: 'C:\\Windows\\\\*\\cmd.exe'
+            condition: sel
+            """
+        )
+    ) == [
+        'fieldA="foo*" fieldB="C:\\\\Windows\\\\*\\\\cmd.exe*"\n'
+        '| regex fieldA="(?i)^foo.*bar$"'
+    ]
+
+
+def test_splunk_unindexed_wildcard_keyword(splunk_backend: SplunkBackend):
+    assert splunk_backend.convert(
+        unindexed_wildcard_rule(
+            """
+            keywords:
+                - 'foo*bar'
+            condition: keywords
+            """
+        )
+    ) == ['*\n| regex _raw="(?i)foo.*bar"']
+
+
+def test_splunk_unindexed_wildcard_in_list(splunk_backend: SplunkBackend):
+    """Values matched with a regular expression aren't part of an IN list."""
+    query = splunk_backend.convert(
+        unindexed_wildcard_rule(
+            """
+            sel:
+                fieldA:
+                    - 'foo*bar'
+                    - 'valueA'
+            condition: sel
+            """
+        )
+    )[0]
+    assert " IN " not in query
+    assert 'rex field=fieldA "(?<fieldAMatch>(?i)^foo.*bar$)"' in query
+    assert 'fieldACondition="true"' in query
+    assert 'fieldA="valueA"' in query
