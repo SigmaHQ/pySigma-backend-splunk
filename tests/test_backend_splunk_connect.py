@@ -19,6 +19,7 @@ run repeatedly against the same instance, but not concurrently.
 
 import json
 import os
+import re
 import secrets
 import textwrap
 import time
@@ -129,6 +130,36 @@ DETECTION_EVENTS: List[Dict[str, Any]] = [
         "Registry": {"action": "deleted", "registry_key_name": "OtherKey"},
     },
 ]
+
+# Values for the tests of the prefilter search terms derived from regular expressions. They
+# contain major breakers, which Splunk splits values at when indexing them, and minor breakers in
+# the parts a wildcard of a prefilter could match.
+PREFILTER_VALUES: List[str] = [
+    "xxx.yyy",
+    "xxx-yyy",
+    "xxx/yyy",
+    "xxx\\yyy",
+    "xxx yyy",
+    "xxx(yyy",
+    "xxx;yyy",
+    "xxx--yyy",
+    "xxx%20yyy",
+    "xxx*yyy",
+    "xxx?yyy",
+    "xxxabcyyy",
+    "XXXABCYYY",
+    "xxxabc yyy",
+    "aaxxx.yyybb",
+    "pre xxx yyy",
+    "pre xxx.yyy post",
+    "C:\\Windows\\System32\\cmd.exe",
+    "C:\\Windows\\Program Files\\cmd.exe",
+    "C:\\Windows\\a(b)\\cmd.exe",
+]
+
+DETECTION_EVENTS.extend(
+    {"id": f"prefilter{i}", "Prefilter": value} for i, value in enumerate(PREFILTER_VALUES)
+)
 
 # Events for correlation tests with explicit timestamps.
 CORRELATION_EVENTS: List[Dict[str, Any]] = [
@@ -813,6 +844,116 @@ def detection_rule(
 )
 def test_connect_detection(splunk, backend, detection, expected):
     query = backend.convert(detection_rule(detection))[0]
+    assert matched_ids(splunk, query) == expected, query
+
+
+def prefilter_ids(match) -> set:
+    return {f"prefilter{i}" for i, value in enumerate(PREFILTER_VALUES) if match(value)}
+
+
+def prefilter_raw_ids(match) -> set:
+    """IDs of the prefilter events whose raw event (as ingested) is matched."""
+    return {
+        event["id"]
+        for event in DETECTION_EVENTS
+        if "Prefilter" in event
+        and match(json.dumps({"@timestamp": DEFAULT_TIMESTAMP, **event}))
+    }
+
+
+@pytest.mark.parametrize(
+    "regex",
+    [
+        "xxx.yyy",
+        "^xxx.yyy$",
+        "^xxx.*yyy$",
+        "^xxx[a-f]+yyy$",
+        "^xxx[a-f]+ yyy$",
+        "^xxx\\Wyyy$",
+        "^xxx\\W+yyy$",
+        "^xxx-?yyy$",
+        "^pre xxx.yyy",
+        "^pre xxx[a-z.]*yyy",
+        "(?i)^xxx[a-f]+yyy$",
+        "^xxx\\*yyy$",
+        "^C:\\\\Windows\\\\.*\\\\cmd\\.exe$",
+        "^C:\\\\Windows\\\\[^\\\\]+\\\\cmd\\.exe$",
+        "\\\\(?:cmd|powershell)\\.exe$",
+    ],
+)
+def test_connect_regex_prefilter(splunk, backend, regex):
+    """
+    The query with the prefilter search term matches the same events as the regular expression.
+    """
+    query = backend.convert(
+        detection_rule(
+            f"""
+            sel:
+                Prefilter|re: '{regex}'
+            condition: sel
+            """
+        )
+    )[0]
+    expected = prefilter_ids(lambda value: re.search(regex, value))
+    assert expected, "the regular expression should match some events"
+    assert matched_ids(splunk, query) == expected, query
+
+
+@pytest.mark.parametrize(
+    ("value", "regex"),
+    [
+        ("xxx?yyy", "^xxx.yyy$"),
+        ("*xxx?yyy*", "^.*xxx.yyy.*$"),
+        ("pre xxx?yyy", "^pre xxx.yyy$"),
+        ("xxx\\*yyy", "^xxx\\*yyy$"),
+        ("xxx\\*?yy", "^xxx\\*.yy$"),
+    ],
+)
+def test_connect_wildcard_prefilter(splunk, backend, value, regex):
+    """Values with ? or a literal * are matched with a regular expression and a prefilter."""
+    query = backend.convert(
+        detection_rule(
+            f"""
+            sel:
+                Prefilter: '{value}'
+            condition: sel
+            """
+        )
+    )[0]
+    expected = prefilter_ids(lambda v: re.search(regex, v, re.IGNORECASE))
+    assert expected, "the value should match some events"
+    assert matched_ids(splunk, query) == expected, query
+
+
+@pytest.mark.parametrize(
+    ("keyword", "regex"),
+    [
+        ("|re", "xxx.yyy"),
+        ("|re", "xxx[a-f]+ yyy"),
+        ("|re", 'Prefilter": "xxx.yyy'),
+        ("", "xxx?yyy"),
+    ],
+)
+def test_connect_keyword_prefilter(splunk, backend, keyword, regex):
+    """Keywords with a regular expression or ? are matched against the raw event."""
+    detection = (
+        f"""
+            keywords:
+                '|re': '{regex}'
+            condition: keywords
+            """
+        if keyword
+        else f"""
+            keywords:
+                - '{regex}'
+            condition: keywords
+            """
+    )
+    query = backend.convert(detection_rule(detection))[0]
+    pattern = regex if keyword else regex.replace("?", ".")
+    flags = 0 if keyword else re.IGNORECASE
+    expected = prefilter_raw_ids(lambda raw: re.search(pattern, raw, flags))
+    assert expected, "the keyword should match some events"
     assert matched_ids(splunk, query) == expected, query
 
 

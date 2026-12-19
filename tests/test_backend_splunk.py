@@ -245,7 +245,7 @@ def test_splunk_regex_query(splunk_backend: SplunkBackend):
         """
             )
         )
-        == ['fieldB="foo" fieldC="bar"\n| regex fieldA="foo.*bar"']
+        == ['fieldA="*foo*bar*" fieldB="foo" fieldC="bar"\n| regex fieldA="foo.*bar"']
     )
 
 
@@ -582,7 +582,7 @@ def test_splunk_single_regex_query(splunk_backend: SplunkBackend):
         """
             )
         )
-        == ['*\n| regex fieldA="foo.*bar"']
+        == ['fieldA="*foo*bar*"\n| regex fieldA="foo.*bar"']
     )
 
 
@@ -605,7 +605,7 @@ def test_splunk_regex_query_and_only(splunk_backend: SplunkBackend):
         """
             )
         )
-        == ['*\n| regex fieldA="foo.*bar"\n| regex fieldB!="boo.*foo"']
+        == ['fieldA="*foo*bar*"\n| regex fieldA="foo.*bar"\n| regex fieldB!="boo.*foo"']
     )
 
 
@@ -865,7 +865,7 @@ dispatch.latest_time = now
 
 [Test 1]
 description = this is a descriptionacross two lines
-search = fieldB="foo" fieldC="bar" \\
+search = fieldA="*foo*bar*" fieldB="foo" fieldC="bar" \\
 | regex fieldA="foo.*bar" \\
 | table fieldA
 
@@ -920,7 +920,7 @@ custom.key = customvalue
 [Test 1]
 custom.query.key = Test 1
 description = this is a descriptionacross two lines
-search = fieldB="foo" fieldC="bar" \\
+search = fieldA="*foo*bar*" fieldB="foo" fieldC="bar" \\
 | regex fieldA="foo.*bar" \\
 | table fieldA
 
@@ -1262,7 +1262,7 @@ detection:
     result = splunk_backend.convert(SigmaCollection.from_yaml(rule), "data_model")
     assert result == [
         """| tstats summariesonly=false allow_old_summaries=true fillnull_value="null" count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where
-Processes.parent_process_path="*explorer.exe" by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
+Processes.parent_process_path="*explorer.exe" Processes.process="*foo*bar*" by Processes.process Processes.dest Processes.process_current_directory Processes.process_path Processes.process_integrity_level Processes.original_file_name Processes.parent_process
 Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id Processes.process_guid Processes.process_id Processes.user
 | regex Processes.process="foo.*bar"
 | `drop_dm_object_name(Processes)`
@@ -1655,7 +1655,7 @@ def test_splunk_escaped_wildcard_as_regex(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
+        'fieldA="foo*" fieldB="*x*y*" fieldC="valueC"\n| regex fieldA="(?i)^foo\\\\*bar$"\n| regex fieldB="(?i)^.*x\\\\*y.*$"'
     ]
 
 
@@ -1697,7 +1697,7 @@ def test_splunk_escaped_wildcard_keyword(splunk_backend: SplunkBackend):
         """
     )
 
-    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo\\\\*bar"']
+    assert splunk_backend.convert(rule) == ['"*foo*bar*"\n| regex _raw="(?i)foo\\\\*bar"']
 
 
 def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
@@ -1722,15 +1722,24 @@ def test_splunk_escaped_wildcard_prefilter(splunk_backend: SplunkBackend):
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("value", "prefilter"),
     [
-        pytest.param(r"\*foo", id="leading_literal_wildcard"),
-        pytest.param(r"f*oo\*bar", id="wildcard_before_literal_wildcard"),
-        pytest.param(r"?foo", id="leading_single_wildcard"),
-        pytest.param(r"f*o?o", id="wildcard_before_single_wildcard"),
+        pytest.param(r"\*foo", "*foo", id="leading_literal_wildcard"),
+        pytest.param(r"f*oo\*bar", "f*", id="wildcard_before_literal_wildcard"),
+        pytest.param(r"?foo", "*foo", id="leading_single_wildcard"),
+        pytest.param(r"f*o?o", "f*", id="wildcard_before_single_wildcard"),
+        pytest.param(r"foo?bar", "foo*", id="single_wildcard"),
+        pytest.param(r"*foo?bar*", "*foo*bar*", id="single_wildcard_contains"),
     ],
 )
-def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, value):
+def test_splunk_escaped_wildcard_prefilter_variants(
+    splunk_backend: SplunkBackend, value, prefilter
+):
+    """
+    A wildcard in the middle of a search term can only replace the ? wildcard or a literal * if
+    the term starts with a wildcard: it doesn't find values whose replaced part contains a major
+    breaker like a space, which Splunk splits values at when indexing them.
+    """
     rule = SigmaCollection.from_yaml(
         f"""
             title: Test
@@ -1745,7 +1754,9 @@ def test_splunk_escaped_wildcard_no_prefilter(splunk_backend: SplunkBackend, val
         """
     )
 
-    assert splunk_backend.convert(rule)[0].startswith("*\n| regex fieldA=")
+    assert splunk_backend.convert(rule)[0].startswith(
+        f'fieldA="{prefilter}"\n| regex fieldA='
+    )
 
 
 def test_splunk_escaped_wildcard_negated_no_prefilter(splunk_backend: SplunkBackend):
@@ -1791,13 +1802,13 @@ def keyword_regex_rule(condition: str, regex: str = "foo.*bar") -> SigmaCollecti
 
 def test_splunk_keyword_regex_query(splunk_backend: SplunkBackend):
     assert splunk_backend.convert(keyword_regex_rule("keywords")) == [
-        '*\n| regex _raw="foo.*bar"'
+        '"*foo*bar*"\n| regex _raw="foo.*bar"'
     ]
 
 
 def test_splunk_keyword_regex_query_and(splunk_backend: SplunkBackend):
     assert splunk_backend.convert(keyword_regex_rule("sel and keywords")) == [
-        'fieldA="valueA"\n| regex _raw="foo.*bar"'
+        'fieldA="valueA" "*foo*bar*"\n| regex _raw="foo.*bar"'
     ]
 
 
@@ -1810,7 +1821,7 @@ def test_splunk_keyword_regex_query_not(splunk_backend: SplunkBackend):
 def test_splunk_keyword_regex_query_savedsearches(splunk_backend: SplunkBackend):
     assert splunk_backend.convert(
         keyword_regex_rule("sel and keywords"), "savedsearches"
-    ).endswith('\nsearch = fieldA="valueA" \\\n| regex _raw="foo.*bar"')
+    ).endswith('\nsearch = fieldA="valueA" "*foo*bar*" \\\n| regex _raw="foo.*bar"')
 
 
 def test_splunk_keyword_regex_pipe_stays_quoted(splunk_backend: SplunkBackend):
@@ -2035,7 +2046,7 @@ def test_splunk_keyword_regex_line_break_unsupported(
 
 def test_splunk_keyword_regex_escaped_line_break_kept(splunk_backend: SplunkBackend):
     assert splunk_backend.convert(keyword_regex_rule("keywords", "a\\nb")) == [
-        '*\n| regex _raw="a\\\\nb"'
+        '"*a*b*"\n| regex _raw="a\\\\nb"'
     ]
 
 
@@ -2296,7 +2307,7 @@ def test_splunk_single_wildcard_as_regex(splunk_backend: SplunkBackend):
     )
 
     assert splunk_backend.convert(rule) == [
-        'fieldA="foo*" fieldC="valueC"\n| regex fieldA="(?i)^foo.bar$"\n| regex fieldB="(?i)^.*x.y.*$"'
+        'fieldA="foo*" fieldB="*x*y*" fieldC="valueC"\n| regex fieldA="(?i)^foo.bar$"\n| regex fieldB="(?i)^.*x.y.*$"'
     ]
 
 
@@ -2379,7 +2390,7 @@ def test_splunk_single_wildcard_keyword(splunk_backend: SplunkBackend):
         """
     )
 
-    assert splunk_backend.convert(rule) == ['*\n| regex _raw="(?i)foo.bar"']
+    assert splunk_backend.convert(rule) == ['"*foo*bar*"\n| regex _raw="(?i)foo.bar"']
 
 
 def test_splunk_fieldref_special_characters(splunk_backend: SplunkBackend):

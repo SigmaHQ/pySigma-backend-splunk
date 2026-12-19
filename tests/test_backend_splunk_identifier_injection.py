@@ -181,7 +181,9 @@ def test_deferred_field_name_with_dash_and_dot_allowed():
         cs-uri.query|re: x
     condition: sel"""
     )
-    assert SplunkBackend().convert(col) == ['*\n| regex cs-uri.query="x"']
+    assert SplunkBackend().convert(col) == [
+        '"cs-uri.query"="*x*"\n| regex cs-uri.query="x"'
+    ]
 
 
 CORRELATION = """

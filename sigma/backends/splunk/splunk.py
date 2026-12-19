@@ -36,6 +36,7 @@ from sigma.pipelines.splunk.splunk import (
     splunk_network_connection_cim_mapping,
     splunk_dns_cim_mapping,
 )
+from sigma.backends.splunk.prefilter import regex_prefilter
 import sigma
 from typing import (
     Any,
@@ -624,50 +625,44 @@ class SplunkBackend(TextQueryBackend):
         cond_re.postprocess(None, cond.parent, cond.source)
         return self.convert_condition_field_eq_val_re(cond_re, state)
 
-    @staticmethod
-    def _literal_wildcard_prefilter(value: SigmaString) -> Optional[SigmaString]:
-        """
-        Return a search value that matches a superset of the events matched by value, which
-        contains a literal * or a single character wildcard: the part before the first literal
-        * or single character wildcard followed by a wildcard.
-
-        Splunk splits values at * when indexing them, so a search term with a wildcard in the
-        middle of a word doesn't find them. A wildcard at the end of the term does. Return None
-        if there is no such part or if it contains a wildcard itself.
-        """
-        prefix_len = 0
-        for part in value.s:
-            if part is SpecialChars.WILDCARD_SINGLE:
-                break
-            if not isinstance(part, str):
-                return None
-            if "*" in part:
-                prefix_len += part.index("*")
-                break
-            prefix_len += len(part)
-        if prefix_len == 0:
-            return None
-        return value[:prefix_len] + SpecialChars.WILDCARD_MULTI
-
     def convert_condition_field_eq_val_str(
         self,
         cond: ConditionFieldEqualsValueExpression,
         state: ConversionState,
     ) -> Union[str, DeferredQueryExpression]:
         if self._needs_regex(cond.value):
-            result = self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
-            prefilter = self._literal_wildcard_prefilter(cond.value)
-            # The regular expression is a pipeline command after the main search if the value is
-            # only combined by AND. Then the main search can use the search index to retrieve a
-            # superset of the matching events. A negated or OR-ed prefilter would remove events.
-            if prefilter is not None and all(
-                c is ConditionAND for c in cond.parent_chain_condition_classes()
-            ):
-                cond_prefilter = ConditionFieldEqualsValueExpression(cond.field, prefilter)
-                cond_prefilter.postprocess(None, cond.parent, cond.source)
-                return super().convert_condition_field_eq_val_str(cond_prefilter, state)
-            return result
+            return self._convert_literal_wildcard_as_re(cond, cond.field, True, state)
         return super().convert_condition_field_eq_val_str(cond, state)
+
+    def _regex_prefilter(
+        self,
+        cond: Union[ConditionFieldEqualsValueExpression, ConditionValueExpression],
+        state: ConversionState,
+    ) -> Optional[str]:
+        """
+        Return a search expression that retrieves a superset of the events matched by the
+        regular expression of cond, e.g. fieldA="xxx*yyy" for ^xxx[a-f]+yyy$, or None.
+
+        The regular expression is matched by a pipeline command after the main search. If it's
+        only combined by AND, the main search can use the prefilter to retrieve fewer events. A
+        negated or OR-ed prefilter would remove events. See regex_prefilter for the cases in
+        which a prefilter can't be derived.
+        """
+        if not all(c is ConditionAND for c in cond.parent_chain_condition_classes()):
+            return None
+        if cond.value.regexp.contains_placeholder():
+            return None
+        value = regex_prefilter(str(cond.value.regexp), cond.value.flags)
+        if value is None:
+            return None
+        field = getattr(cond, "field", None)
+        if field is None or field == SplunkDeferredRegularExpression.default_field:
+            cond_prefilter = ConditionValueExpression(value)
+            cond_prefilter.postprocess(None, cond.parent, cond.source)
+            return super().convert_condition_val_str(cond_prefilter, state)
+        cond_prefilter = ConditionFieldEqualsValueExpression(field, value)
+        cond_prefilter.postprocess(None, cond.parent, cond.source)
+        return super().convert_condition_field_eq_val_str(cond_prefilter, state)
 
     def convert_condition_val_str(
         self,
@@ -717,9 +712,11 @@ class SplunkBackend(TextQueryBackend):
             )
             # returning fieldX=true
             return super().convert_condition_field_eq_val_str(cond_true, state)
-        return SplunkDeferredRegularExpression(
+        deferred = SplunkDeferredRegularExpression(
             state, cond.field, super().convert_condition_field_eq_val_re(cond, state)
         ).postprocess(None, cond)
+        # The deferred expression is part of the state, the prefilter is the search expression.
+        return self._regex_prefilter(cond, state) or deferred
 
     def convert_condition_val_re(
         self,
@@ -757,9 +754,10 @@ class SplunkBackend(TextQueryBackend):
                 SigmaString("true"),
             )
             return super().convert_condition_field_eq_val_str(cond_true, state)
-        return SplunkDeferredRegularExpression(
+        deferred = SplunkDeferredRegularExpression(
             state, SplunkDeferredRegularExpression.default_field, regex
         ).postprocess(None, cond)
+        return self._regex_prefilter(cond, state) or deferred
 
     def convert_condition_field_eq_field(
         self,
