@@ -1,6 +1,9 @@
 import pytest
 from test_backend_splunk import splunk_backend
+from sigma.backends.splunk import SplunkBackend
 from sigma.collection import SigmaCollection
+from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
+from sigma.pipelines.splunk import splunk_cim_data_model
 
 
 def test_event_count_correlation_rule_stats_query(splunk_backend):
@@ -838,6 +841,41 @@ detection:
             - 4625
     condition: selection
 """
+
+
+def test_correlation_rule_data_model_not_supported():
+    correlation_rule = SigmaCollection.from_yaml(
+        """
+title: Base rule
+name: base_rule
+status: test
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        CommandLine: value1
+    condition: selection
+---
+title: Multiple occurrences of base event
+status: test
+correlation:
+    type: event_count
+    rules:
+        - base_rule
+    group-by:
+        - ComputerName
+    timespan: 15m
+    condition:
+        gte: 10
+"""
+    )
+    splunk_backend = SplunkBackend(processing_pipeline=splunk_cim_data_model())
+    with pytest.raises(
+        SigmaFeatureNotSupportedByBackendError,
+        match="Correlation rules are not supported by the 'data_model' output format",
+    ):
+        splunk_backend.convert(correlation_rule, "data_model")
 
 
 def test_correlation_rule_savedsearches_uses_correlation_metadata(splunk_backend):

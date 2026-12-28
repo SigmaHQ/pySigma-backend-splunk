@@ -1079,8 +1079,18 @@ class SplunkBackend(TextQueryBackend):
         ]
 
     def finalize_query_data_model(
-        self, rule: SigmaRule, query: str, index: int, state: ConversionState
+        self,
+        rule: Union[SigmaRule, SigmaCorrelationRule],
+        query: str,
+        index: int,
+        state: ConversionState,
     ) -> str:
+        if isinstance(rule, SigmaCorrelationRule):
+            raise SigmaFeatureNotSupportedByBackendError(
+                "Correlation rules are not supported by the 'data_model' output format.",
+                source=rule.source,
+            )
+
         data_model = None
         data_set = None
         cim_fields = None
