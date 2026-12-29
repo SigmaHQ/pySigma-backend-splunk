@@ -781,6 +781,50 @@ def test_splunk_fieldref_negated_and(splunk_backend: SplunkBackend):
         )
 
 
+def test_splunk_null(splunk_backend: SplunkBackend):
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+                title: Test
+                status: test
+                logsource:
+                    category: test_category
+                    product: test_product
+                detection:
+                    sel:
+                        fieldA: null
+                    condition: sel
+            """
+            )
+        )
+        == ['(NOT fieldA=* OR fieldA="null")']
+    )
+
+
+def test_splunk_null_negated(splunk_backend: SplunkBackend):
+    assert (
+        splunk_backend.convert(
+            SigmaCollection.from_yaml(
+                """
+                title: Test
+                status: test
+                logsource:
+                    category: test_category
+                    product: test_product
+                detection:
+                    sel:
+                        fieldA: valueA
+                    filter:
+                        fieldB: null
+                    condition: sel and not filter
+            """
+            )
+        )
+        == ['fieldA="valueA" NOT (NOT fieldB=* OR fieldB="null")']
+    )
+
+
 def test_splunk_exists(splunk_backend: SplunkBackend):
     assert (
         splunk_backend.convert(

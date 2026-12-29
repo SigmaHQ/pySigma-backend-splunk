@@ -300,7 +300,9 @@ class SplunkBackend(TextQueryBackend):
     # The fields are placed in single quotes by SplunkDeferredFieldRefExpression (field names
     # in the where command), so they must not be quoted again.
     field_equals_field_escaping_quoting: ClassVar[Tuple[bool, bool]] = (False, False)
-    field_null_expression: ClassVar[str] = "NOT {field}=*"
+    # JSON ingestion (KV_MODE=json / INDEXED_EXTRACTIONS=json) stores a JSON null as the
+    # string "null", which matches field=*. Missing fields still need NOT field=*.
+    field_null_expression: ClassVar[str] = '(NOT {field}=* OR {field}="null")'
 
     convert_or_as_in: ClassVar[bool] = True
     convert_and_as_in: ClassVar[bool] = False
