@@ -113,6 +113,7 @@ DETECTION_EVENTS: List[Dict[str, Any]] = [
     {"id": "num3", "numField": 25},
     {"id": "opt1", "optGroup": "x", "optField": "present"},
     {"id": "opt2", "optGroup": "x"},
+    {"id": "opt3", "optGroup": "x", "optField": None},
     {"id": "ref1", "refA": "same", "refB": "same"},
     {"id": "ref2", "refA": "same", "refB": "different"},
     {"id": "keyword1", "Message": "Failed to generate curve25519 keys"},
@@ -766,7 +767,7 @@ def detection_rule(
                 optField|exists: true
             condition: sel
             """,
-            {"opt1"},
+            {"opt1", "opt3"},
             id="exists",
         ),
         pytest.param(
@@ -786,8 +787,19 @@ def detection_rule(
                 optField: null
             condition: sel
             """,
-            {"opt2"},
+            {"opt2", "opt3"},
             id="null",
+        ),
+        pytest.param(
+            """
+            sel:
+                optGroup: x
+            filter:
+                optField: null
+            condition: sel and not filter
+            """,
+            {"opt1"},
+            id="not_null",
         ),
         pytest.param(
             """

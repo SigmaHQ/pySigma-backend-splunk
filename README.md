@@ -82,6 +82,14 @@ index. Events of previous test runs in this index are deleted. The tests should 
 against test instances. Set `SPLUNK_INTEGRATION_REQUIRED=1` to let the tests fail instead of being skipped
 if Splunk is not reachable.
 
+## JSON null fields
+
+With `KV_MODE=json` or `INDEXED_EXTRACTIONS=json`, Splunk stores an explicit JSON `null`
+as the string `null`. `Field=*` matches that value, so a Sigma `Field: null` check cannot
+use `NOT Field=*` alone. The backend emits `(NOT Field=* OR Field="null")`, which matches
+both a missing field and an indexed JSON null. A field whose real value is the four
+characters `null` also matches.
+
 This backend is currently maintained by:
 
 * [Thomas Patzke](https://github.com/thomaspatzke/)
