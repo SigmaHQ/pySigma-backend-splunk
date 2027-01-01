@@ -94,6 +94,9 @@ class SplunkSPL2Backend(TextQueryBackend):
     convert_or_as_in: ClassVar[bool] = True
     convert_and_as_in: ClassVar[bool] = False
     in_expressions_allow_wildcards: ClassVar[bool] = False
+    # IN is case-sensitive, so |cased lists can use it. Evaluated by pySigma versions that convert
+    # lists of |cased values into separate conditions by default and ignored by older ones.
+    in_expressions_allow_cased: ClassVar[bool] = True
     field_in_list_expression: ClassVar[str] = "{field} {op} ({list})"
     field_in_list_lower_expression: ClassVar[str] = "lower({field}) {op} ({list})"
     or_in_operator: ClassVar[Optional[str]] = "IN"
