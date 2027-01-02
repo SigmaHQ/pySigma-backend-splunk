@@ -171,23 +171,6 @@ class SplunkSPL2Backend(TextQueryBackend):
             value=self.convert_value_str(value.lower(), state),
         )
 
-    def convert_condition_field_eq_val_str_case_sensitive(
-        self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
-    ) -> Union[str, DeferredQueryExpression]:
-        """Case-sensitive string match (|cased): plain = or LIKE without lower()."""
-        value = cond.value
-        if not isinstance(value, SigmaString):
-            raise TypeError(f"Expected SigmaString for cond.value, got {type(value)}")
-        expr = (
-            self.case_sensitive_wildcard_match_expression
-            if value.contains_special()
-            else self.case_sensitive_match_expression
-        )
-        return expr.format(
-            field=self.escape_and_quote_field(cond.field),
-            value=self.convert_value_str(value, state),
-        )
-
     def decide_convert_condition_as_in_expression(
         self, cond: Union[ConditionOR, ConditionAND], state: ConversionState
     ) -> bool:
